@@ -42,6 +42,14 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
         }
+        create("diagnostics") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".diagnostics"
+            versionNameSuffix = "-fold7.1"
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
+        }
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"

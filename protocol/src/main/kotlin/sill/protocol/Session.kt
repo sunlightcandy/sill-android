@@ -33,6 +33,10 @@ interface SessionListener {
     fun onAppIcon(bundleID: String, png: ByteArray) {}
     fun onAppList(apps: List<AppInfo>) {}
     fun onHostSettings(state: Map<String, Any?>) {}
+    /** Once a second, on the session timer thread. */
+    fun onVideoStats(rttMs: Int, rttMaxMs: Int) {}
+    fun onReceivedFrame(keyframe: Boolean) {}
+    fun onVideoInboxOverflow(dropped: Int) {}
     /** Once, at the end. [goodbye] when the Mac said why; [error] for anything else. */
     fun onEnded(goodbye: Goodbye?, error: Throwable?) {}
 }
@@ -49,6 +53,8 @@ class Session(
     private val appVersion: String,
     private val build: String,
     private val listener: SessionListener,
+    private val initialSource: Source? = null,
+    private val initialHostLaunchID: String? = null,
 ) {
     @Volatile var windowList: WindowList? = null
         private set
@@ -66,6 +72,17 @@ class Session(
     @Volatile private var lastReceived = System.nanoTime()
     @Volatile private var goodbye: Goodbye? = null
     @Volatile private var connectedAt = 0L
+    private val receiveLag = ReceiveLag()
+    private val lastKeyframeRequestMs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE / 2)
+    private val video = VideoInbox(
+        onParameters = { if (!ended.get()) listener.onParameterSets(it) },
+        onFrame = { if (!ended.get()) listener.onFrame(it.payload, it.isKeyframe, it.timestamp) },
+        onOverflow = { dropped ->
+            listener.onVideoInboxOverflow(dropped)
+            requestKeyframe()
+        },
+        onFailure = { end(null, it) },
+    )
 
     // Once-a-second measurements, for the Mac's log and its menu (kind 12).
     private val statsLock = Any()
@@ -99,6 +116,7 @@ class Session(
         if (ended.get()) return          // refused or closed already (the hello's write can end it)
         sendJson(Kind.VIEWPORT, viewport)
         lastReceived = System.nanoTime()
+        video.start()
         Thread({ readLoop() }, "sill-reader").apply { isDaemon = true }.start()
         try {
             timers.scheduleAtFixedRate({ ping() }, 0, 250, TimeUnit.MILLISECONDS)
@@ -135,6 +153,15 @@ class Session(
     }
 
     fun input(event: Map<String, Any?>) = sendJson(Kind.INPUT, event)
+
+    fun requestKeyframe(): Boolean {
+        if (ended.get() || target.plain) return false
+        val now = System.nanoTime() / 1_000_000
+        val last = lastKeyframeRequestMs.get()
+        if (now - last < 2000 || !lastKeyframeRequestMs.compareAndSet(last, now)) return false
+        send(Kind.KEYFRAME_REQUEST)
+        return true
+    }
 
     fun viewport(v: Map<String, Any?>) = sendJson(Kind.VIEWPORT, v)
 
@@ -173,9 +200,11 @@ class Session(
                     val age = ((Wire.now() - m.timestamp) * 1000).toInt()
                     if (age in 0..60_000) frameAges.add(age)
                 }
-                listener.onFrame(m.payload, m.isKeyframe, m.timestamp)
+                listener.onReceivedFrame(m.isKeyframe)
+                val lag = receiveLag.observe(m.timestamp, System.nanoTime() / 1_000_000)
+                if (lag != null) end(null, BackloggedVideo(lag)) else video.offer(m)
             }
-            Kind.PARAMETER_SETS -> ParameterSets.decode(m.payload)?.let { listener.onParameterSets(it) }
+            Kind.PARAMETER_SETS -> ParameterSets.decode(m.payload)?.let(video::parameters)
             Kind.WINDOW_LIST -> WindowList.parse(m.payload)?.let { onWindowList(it) }
             Kind.THUMBNAIL -> ImageBlob.thumbnail(m.payload)?.let { listener.onThumbnail(it.first, it.second) }
             Kind.APP_ICON -> ImageBlob.icon(m.payload)?.let { listener.onAppIcon(it.first, it.second) }
@@ -200,6 +229,11 @@ class Session(
         val previous = windowList
         windowList = list
         listener.onWindowList(list)
+        if (previous == null && initialHostLaunchID != null && initialHostLaunchID == list.launchID
+            && initialSource is Source.Window && list.windows.any { it.id == initialSource.id }) {
+            select(initialSource)
+            return
+        }
         if (!autoDesktop || list.active != Source.None) return
         val now = System.currentTimeMillis()
         if (now - lastAutoDesktop < 10_000) return
@@ -244,6 +278,7 @@ class Session(
             frameAges.clear(); rtts.clear()
         }
         lastFps = fps
+        listener.onVideoStats(rtt, rttMax)
         sendJson(Kind.CLIENT_STATS, Payloads.clientStats(fps, age, rtt, deviceName, ageMax, rttMax))
     }
 
@@ -252,6 +287,7 @@ class Session(
     private fun end(bye: Goodbye?, error: Throwable?) {
         if (!ended.compareAndSet(false, true)) return
         timers.shutdownNow()
+        video.close()
         writer.shutdown()
         try { socket?.close() } catch (_: Exception) {}
         val said = bye ?: goodbye
@@ -266,5 +302,7 @@ class Session(
     }
 
     /** The Mac refused this device's key (removed, or it was set up again): pair again. */
+    class BackloggedVideo(val lagMs: Long) : IOException("Video transport fell behind by ${lagMs}ms")
+
     class Refused(cause: Throwable) : IOException("The Mac refused this device's key.", cause)
 }
