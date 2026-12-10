@@ -127,8 +127,11 @@ object Modifiers {
 }
 
 object Payloads {
-    fun hello(appVersion: String, build: String, device: String): Map<String, Any?> =
-        linkedMapOf("appVersion" to appVersion, "build" to build, "protocol" to 1, "device" to device.take(64))
+    fun hello(appVersion: String, build: String, device: String, audio: List<String> = emptyList()): Map<String, Any?> {
+        val message = linkedMapOf<String, Any?>("appVersion" to appVersion, "build" to build, "protocol" to 1, "device" to device.take(64))
+        if (audio.isNotEmpty()) message["audio"] = audio
+        return message
+    }
 
     /** The stream panel's size in points (dp here); `scale` nil leaves the Mac's windows alone. */
     fun viewport(width: Double, height: Double, fps: Int, scale: Double? = null): Map<String, Any?> {

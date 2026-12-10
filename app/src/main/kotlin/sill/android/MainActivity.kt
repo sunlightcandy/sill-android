@@ -43,6 +43,7 @@ import sill.protocol.RecognitionTag
 import sill.protocol.Session
 import sill.protocol.SessionListener
 import sill.protocol.Source
+import sill.protocol.StreamAudio
 import sill.protocol.Target
 import sill.protocol.Tls
 import sill.protocol.WindowList
@@ -67,6 +68,7 @@ class MainActivity : Activity() {
 
     // Stream screen.
     private var streamView: StreamView? = null
+    private var fitMacPanel = false
     private val diagnostics = VideoDiagnostics()
     private val decoder = VideoDecoder(
         diagnostics,
@@ -104,6 +106,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         store = Store(this)
         discovery = Discovery(this) { macs -> found = macs; renderList(); reconnectIfRegistered() }
         buildConnectScreen()
@@ -588,9 +591,11 @@ class MainActivity : Activity() {
         userEnded = false
         current = c
         setStatus(if (reconnectAttempt > 0) "Reconnecting to ${c.name}…" else "Connecting to ${c.name}…")
+        val audio = AudioPlayback()
         lateinit var s: Session
         s = Session(c.target, store.identity, store.deviceName, BuildInfo.VERSION, BuildInfo.BUILD,
-            listenerFor { s }, initialSource = recoverySource, initialHostLaunchID = recoveryHostLaunchID)
+            listenerFor(audio) { s }, initialSource = recoverySource, initialHostLaunchID = recoveryHostLaunchID,
+            audioCodecs = listOf(StreamAudio.CODEC))
         work.execute {
             try {
                 s.connect()
@@ -644,14 +649,17 @@ class MainActivity : Activity() {
             else -> minOf(nativeFps, 30)
         }
         diagnostics.record { event("viewport width_dp=${w.toInt()} height_dp=${h.toInt()} requested_fps=$fps") }
-        return Payloads.viewport(w, h, fps)
+        return Payloads.viewport(w, h, fps, scale = if (fitMacPanel) 1.0 else null)
     }
 
     /** A session's events; its end counts only while it is still the current session. */
-    private fun listenerFor(self: () -> Session) = object : SessionListener {
+    private fun listenerFor(audio: AudioPlayback, self: () -> Session) = object : SessionListener {
         override fun onWindowList(list: WindowList) { main.post { windowList = list; refusedOnce = null } }
         override fun onParameterSets(sets: ParameterSets) {
             if (session === self()) decoder.onParameterSets(sets)
+        }
+        override fun onAudio(message: StreamAudio, timestamp: Double) {
+            if (session === self()) audio.offer(message, timestamp)
         }
         override fun onReceivedFrame(keyframe: Boolean) = diagnostics.record { received(keyframe) }
         override fun onFrame(payload: ByteArray, keyframe: Boolean, hostTimestamp: Double) {
@@ -667,6 +675,7 @@ class MainActivity : Activity() {
         override fun onAppIcon(bundleID: String, png: ByteArray) { icons[bundleID] = png }
         override fun onAppList(apps: List<AppInfo>) { this@MainActivity.apps = apps }
         override fun onEnded(goodbye: Goodbye?, error: Throwable?) {
+            audio.close()
             main.post { if (session === self()) sessionEnded(goodbye, error) }
         }
     }
@@ -775,7 +784,11 @@ class MainActivity : Activity() {
         session?.close()
         session = null
         showConnect()
-        if (byUser) { current = null; setStatus(null) }
+        if (byUser) {
+            fitMacPanel = false
+            current = null
+            setStatus(null)
+        }
         if (quiet) setStatus(null)
     }
 
@@ -835,7 +848,13 @@ class MainActivity : Activity() {
 
     private fun showStream() {
         if (streamView != null) return
-        val sv = StreamView(this, send = { e -> session?.input(e) }, onWindows = { pickWindow() }, onDisconnect = { confirmDisconnect() })
+        val sv = StreamView(
+            this,
+            send = { e -> session?.input(e) },
+            onWindows = ::pickWindow,
+            onFitMac = ::fitCurrentPanel,
+            onDisconnect = ::confirmDisconnect,
+        )
         val prefs = getSharedPreferences("sill", MODE_PRIVATE)
         sv.drawMode = prefs.getBoolean("drawMode", false)
         sv.onDrawModeChange = { on -> prefs.edit().putBoolean("drawMode", on).apply() }
@@ -858,6 +877,17 @@ class MainActivity : Activity() {
             it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         sv.focusKeys()
+    }
+
+    private fun fitCurrentPanel() {
+        val s = session ?: return
+        val view = streamView ?: return
+        whenLaidOut(view) {
+            if (session === s && streamView === view) {
+                fitMacPanel = true
+                s.viewport(viewport())
+            }
+        }
     }
 
     private fun showConnect() {

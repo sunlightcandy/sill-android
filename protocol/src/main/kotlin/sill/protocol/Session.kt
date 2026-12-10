@@ -37,6 +37,7 @@ interface SessionListener {
     fun onVideoStats(rttMs: Int, rttMaxMs: Int) {}
     fun onReceivedFrame(keyframe: Boolean) {}
     fun onVideoInboxOverflow(dropped: Int) {}
+    fun onAudio(message: StreamAudio, timestamp: Double) {}
     /** Once, at the end. [goodbye] when the Mac said why; [error] for anything else. */
     fun onEnded(goodbye: Goodbye?, error: Throwable?) {}
 }
@@ -55,6 +56,7 @@ class Session(
     private val listener: SessionListener,
     private val initialSource: Source? = null,
     private val initialHostLaunchID: String? = null,
+    private val audioCodecs: List<String> = emptyList(),
 ) {
     @Volatile var windowList: WindowList? = null
         private set
@@ -109,7 +111,7 @@ class Session(
         socket = conn.socket
         out = conn.socket.getOutputStream()
         // The hello is the first message of every session connection.
-        sendJson(Kind.HELLO, Payloads.hello(appVersion, build, deviceName))
+        sendJson(Kind.HELLO, Payloads.hello(appVersion, build, deviceName, audioCodecs))
     }
 
     /** Starts the reader and the timers; call after [connect], with the first viewport. */
@@ -209,6 +211,9 @@ class Session(
                 listener.onReceivedFrame(m.isKeyframe)
                 val lag = receiveLag.observe(m.timestamp, System.nanoTime() / 1_000_000)
                 if (lag != null) end(null, BackloggedVideo(lag)) else video.offer(m)
+            }
+            Kind.AUDIO -> if (audioCodecs.isNotEmpty()) {
+                StreamAudio.parse(m.payload)?.let { listener.onAudio(it, m.timestamp) }
             }
             Kind.PARAMETER_SETS -> ParameterSets.decode(m.payload)?.let(video::parameters)
             Kind.WINDOW_LIST -> WindowList.parse(m.payload)?.let { onWindowList(it) }

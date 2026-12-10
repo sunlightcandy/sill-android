@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Sill Fold7</string>
+    <string name="fit_mac_panel">适配</string>
+    <string name="fit_mac_panel_description">按当前屏幕尺寸调整 Mac 窗口</string>
 </resources>

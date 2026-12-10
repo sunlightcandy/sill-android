@@ -43,6 +43,7 @@ object Kind {
     const val FETCH_MENU = 27
     const val GESTURE = 28
     const val CLIPBOARD = 32
+    const val AUDIO = 43
     const val KEYFRAME_REQUEST = 44
 }
 

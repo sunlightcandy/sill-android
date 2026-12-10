@@ -55,6 +55,7 @@ class StreamView(
     context: Context,
     private val send: (Map<String, Any?>) -> Unit,
     private val onWindows: () -> Unit,
+    private val onFitMac: () -> Unit,
     private val onDisconnect: () -> Unit,
 ) : FrameLayout(context) {
 
@@ -112,10 +113,18 @@ class StreamView(
         drawButton = barButton("Draw") { drawMode = !drawMode; onDrawModeChange(drawMode) }
         drawButton.contentDescription = "Draw mode"
         barButton("Keyboard") { toggleKeyboard() }
+        barButton(context.getString(R.string.fit_mac_panel)) {
+            resetZoom()
+            onFitMac()
+        }.tooltipText = context.getString(R.string.fit_mac_panel_description)
         fitButton = barButton("Fit") { resetZoom() }
         fitButton.visibility = GONE
         barButton("✕") { onDisconnect() }
-        addView(bar, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        val barScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(bar)
+        }
+        addView(barScroll, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
 
         keyRow.orientation = LinearLayout.HORIZONTAL
         keyRow.setPadding(dp(4), dp(4), dp(4), dp(4))
