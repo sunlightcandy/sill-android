@@ -45,14 +45,14 @@ internal class VideoDecoder(
     fun setSurface(s: Surface?) = synchronized(lock) {
         if (s === surface) return
         surface = s
-        diagnostics.event("surface present=${s != null}")
+        diagnostics.record { event("surface present=${s != null}") }
         release()
         if (s != null) configure()
     }
 
     fun onParameterSets(new: ParameterSets) = synchronized(lock) {
         if (new.sameAs(sets)) return
-        diagnostics.event("codec_parameters_changed")
+        diagnostics.record { event("codec_parameters_changed") }
         sets = new
         lastKeyframe = null
         size = new.sps()?.let { Hevc.spsSize(it) }
@@ -71,7 +71,7 @@ internal class VideoDecoder(
                 lastKeyframe = f
                 queue.clear()          // a keyframe makes everything before it moot
             } else if (queue.size >= MAX_QUEUED) {
-                diagnostics.overflow(queue.size)
+                diagnostics.record { overflow(queue.size) }
                 droppedFrames += queue.size + 1
                 queue.clear()
                 needKeyframe = true
@@ -80,7 +80,7 @@ internal class VideoDecoder(
             }
             if (codec == null) return  // kept as lastKeyframe for when the codec exists
             queue.addLast(f)
-            diagnostics.queued(queue.size)
+            diagnostics.record { queued(queue.size) }
             lock.notifyAll()
         }
     }
@@ -116,13 +116,13 @@ internal class VideoDecoder(
                 queue.clear()
                 lastKeyframe?.let { queue.addLast(it) }
                 generation++
-                diagnostics.event("codec_started name=$name width=$w height=$h")
-                diagnostics.waitForKeyframe("codec_start")
+                diagnostics.record { event("codec_started name=$name width=$w height=$h") }
+                diagnostics.record { waitForKeyframe("codec_start") }
                 startThreads(c, generation)
                 Log.i(TAG, "decoder $name for ${w}x$h")
                 return
             } catch (e: Exception) {
-                diagnostics.event("codec_config_error name=$name type=${e.javaClass.simpleName}")
+                diagnostics.record { event("codec_config_error name=$name type=${e.javaClass.simpleName}") }
                 Log.w(TAG, "decoder $name refused ${w}x$h: $e")
             }
         }
@@ -153,7 +153,7 @@ internal class VideoDecoder(
                 } ?: break
                 synchronized(lock) {
                     if (needKeyframe && !f.keyframe) {
-                        diagnostics.skipWhileWaiting()
+                        diagnostics.record { skipWhileWaiting() }
                         return@synchronized null
                     }
                     needKeyframe = false
@@ -168,19 +168,19 @@ internal class VideoDecoder(
                     if (f.data.size > buf.capacity()) {
                         c.queueInputBuffer(index, 0, 0, 0, 0)
                         synchronized(lock) { needKeyframe = true }
-                        diagnostics.waitForKeyframe("oversized_input")
+                        diagnostics.record { waitForKeyframe("oversized_input") }
                         onNeedsKeyframe()
                         continue
                     }
                     buf.put(f.data)
                     c.queueInputBuffer(index, 0, f.data.size, System.nanoTime() / 1000,
                         if (f.keyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-                    diagnostics.submitted()
-                    if (f.keyframe) diagnostics.submittedKeyframe()
+                    diagnostics.record { submitted() }
+                    if (f.keyframe) diagnostics.record { submittedKeyframe() }
                 } catch (e: Exception) {
                     if (!alive(gen)) break
-                    diagnostics.event("codec_input_error type=${e.javaClass.simpleName}")
-                    diagnostics.waitForKeyframe("codec_input_error")
+                    diagnostics.record { event("codec_input_error type=${e.javaClass.simpleName}") }
+                    diagnostics.record { waitForKeyframe("codec_input_error") }
                     Log.w(TAG, "decode: $e")
                     synchronized(lock) { needKeyframe = true }
                     onNeedsKeyframe()
@@ -198,7 +198,7 @@ internal class VideoDecoder(
                         i >= 0 -> {
                             val pts = info.presentationTimeUs
                             c.releaseOutputBuffer(i, true)
-                            diagnostics.output(pts)
+                            diagnostics.record { output(pts) }
                         }
                         i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             val f = c.outputFormat
@@ -225,7 +225,7 @@ internal class VideoDecoder(
     /** Called with [lock] held. The threads see the generation change and stop before release. */
     private fun release() {
         val c = codec ?: return
-        diagnostics.event("codec_released")
+        diagnostics.record { event("codec_released") }
         codec = null
         generation++
         queue.clear()

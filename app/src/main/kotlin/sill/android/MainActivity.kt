@@ -69,7 +69,7 @@ class MainActivity : Activity() {
     private var streamView: StreamView? = null
     private val diagnostics = VideoDiagnostics()
     private val decoder = VideoDecoder(diagnostics, {
-        if (session?.requestKeyframe() == true) diagnostics.event("keyframe_request reason=decoder")
+        if (session?.requestKeyframe() == true) diagnostics.record { event("keyframe_request reason=decoder") }
     }) { w, h -> main.post { streamView?.setVideoSize(w, h) } }
 
     // The session and what it has said.
@@ -186,7 +186,7 @@ class MainActivity : Activity() {
         }
 
         val title = TextView(this)
-        title.text = "Sill Diagnostics"
+        title.text = getString(R.string.app_name)
         title.setTextColor(Color.WHITE)
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
         title.typeface = Typeface.DEFAULT_BOLD
@@ -212,7 +212,7 @@ class MainActivity : Activity() {
         col.addView(textButton("Connect by address…") { askAddress() }, lp(top = 20))
         col.addView(textButton("Look again") { discovery.restart() }, lp(top = 4))
         col.addView(textButton("Paired Macs…") { managePaired() }, lp(top = 4))
-        col.addView(textButton("导出诊断日志") { exportDiagnostics() }, lp(top = 4))
+        col.addView(textButton("诊断设置…") { showDiagnosticsSettings() }, lp(top = 4))
 
         val help = TextView(this)
         help.text = "Tap your Mac to connect. The first time, the Mac shows a 12-digit code: type it here. " +
@@ -597,7 +597,7 @@ class MainActivity : Activity() {
                     if (current != c) { s.close(); return@post }
                     if (stopped) { s.close(); resumeOnStart = true; return@post }
                     session = s
-                    diagnostics.startSession()
+                    diagnostics.record { startSession() }
                     recoverySource = null
                     recoveryHostLaunchID = null
                     reconnectAttempt = 0
@@ -641,7 +641,7 @@ class MainActivity : Activity() {
             1 -> minOf(nativeFps, 60)
             else -> minOf(nativeFps, 30)
         }
-        diagnostics.event("viewport width_dp=${w.toInt()} height_dp=${h.toInt()} requested_fps=$fps")
+        diagnostics.record { event("viewport width_dp=${w.toInt()} height_dp=${h.toInt()} requested_fps=$fps") }
         return Payloads.viewport(w, h, fps)
     }
 
@@ -651,14 +651,14 @@ class MainActivity : Activity() {
         override fun onParameterSets(sets: ParameterSets) {
             if (session === self()) decoder.onParameterSets(sets)
         }
-        override fun onReceivedFrame(keyframe: Boolean) = diagnostics.received(keyframe)
+        override fun onReceivedFrame(keyframe: Boolean) = diagnostics.record { received(keyframe) }
         override fun onFrame(payload: ByteArray, keyframe: Boolean, hostTimestamp: Double) {
             if (session === self()) decoder.onFrame(payload, keyframe)
         }
         override fun onVideoInboxOverflow(dropped: Int) {
-            diagnostics.event("video_handoff_overflow dropped=$dropped")
+            diagnostics.record { event("video_handoff_overflow dropped=$dropped") }
         }
-        override fun onVideoStats(rttMs: Int, rttMaxMs: Int) = diagnostics.sample(rttMs, rttMaxMs)
+        override fun onVideoStats(rttMs: Int, rttMaxMs: Int) = diagnostics.record { sample(rttMs, rttMaxMs) }
         override fun onThumbnail(windowID: Long, jpeg: ByteArray) { thumbnails[windowID] = jpeg }
         override fun onAppIcon(bundleID: String, png: ByteArray) { icons[bundleID] = png }
         override fun onAppList(apps: List<AppInfo>) { this@MainActivity.apps = apps }
@@ -671,12 +671,12 @@ class MainActivity : Activity() {
         val c = current
         session = null
         if (userEnded) return
-        diagnostics.event("session_ended error=${error?.javaClass?.simpleName ?: "none"}")
+        diagnostics.record { event("session_ended error=${error?.javaClass?.simpleName ?: "none"}") }
         val previousSource = windowList?.active
         val previousLaunchID = windowList?.launchID
         showConnect()
         if (error is Session.BackloggedVideo) {
-            diagnostics.event("latency_reconnect lag_ms=${error.lagMs} previous_attempts=$latencyRecoveries")
+            diagnostics.record { event("latency_reconnect lag_ms=${error.lagMs} previous_attempts=$latencyRecoveries") }
             if (c != null && latencyRecoveries < 2) {
                 latencyRecoveries++
                 recoverySource = previousSource
@@ -775,6 +775,24 @@ class MainActivity : Activity() {
         if (quiet) setStatus(null)
     }
 
+    private fun showDiagnosticsSettings() {
+        val actions = mutableListOf(
+            if (diagnostics.enabled) "关闭视频诊断" else "开启视频诊断"
+        )
+        if (diagnostics.hasRecording()) actions.add("导出诊断日志")
+        AlertDialog.Builder(this)
+            .setTitle("视频诊断")
+            .setItems(actions.toTypedArray()) { _, choice ->
+                if (choice == 0) {
+                    diagnostics.setRecording(!diagnostics.enabled)
+                } else {
+                    exportDiagnostics()
+                }
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
     @Suppress("DEPRECATION")
     private fun exportDiagnostics() {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -841,8 +859,8 @@ class MainActivity : Activity() {
     private fun showConnect() {
         val sv = streamView ?: return
         streamView = null
-        diagnostics.sample()
-        diagnostics.event("stream_closed")
+        diagnostics.record { sample() }
+        diagnostics.record { event("stream_closed") }
         decoder.shutdown()
         thumbnails.clear()
         windowList = null

@@ -5,6 +5,22 @@ import java.util.concurrent.TimeUnit
 
 /** Bounded, in-memory video counters. No file or logcat I/O on the video hot path. */
 internal class VideoDiagnostics {
+    @Volatile var enabled = false
+        private set
+
+    /** The off path avoids both the collector lock and building any event strings. */
+    inline fun record(action: VideoDiagnostics.() -> Unit) {
+        if (enabled) action()
+    }
+
+    @Synchronized fun setRecording(on: Boolean) {
+        if (enabled == on) return
+        enabled = on
+        event(if (on) "logging_enabled" else "logging_disabled")
+    }
+
+    @Synchronized fun hasRecording(): Boolean = lines.isNotEmpty()
+
     private val lines = ArrayDeque<String>()
     private val started = System.nanoTime()
     private var lastSample = started
