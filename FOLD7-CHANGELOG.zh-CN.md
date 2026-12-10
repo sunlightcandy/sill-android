@@ -4,6 +4,10 @@
 
 ## Android 测试版
 
+### 0.1.6
+
+选中 Mac 窗口时自动按手机尺寸适配。顶栏的 Fit 会显示请求提示；Draw 右侧的 Mute 可只静音手机端串流。配套 Mac 构建 4 会在原屏幕上捕获 Fold7 选中的窗口。
+
 ### 0.1.5
 
 保留短时突发中的 HEVC 关键帧和参考帧，把视频直接写入解码缓冲区。默认请求 60 fps，持续积压重连后改为 30 fps。点击「适配」会结束惯性滚动并重发当前尺寸。 [查看对应提交](https://github.com/sunlightcandy/sill-android/commit/0e36cd2f37559d48c7f170dfbdcc5fa6b832a0cf)

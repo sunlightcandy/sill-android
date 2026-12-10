@@ -14,14 +14,16 @@ import sill.protocol.StreamAudio
 import java.nio.ByteBuffer
 
 /** One session's AAC-ELD audio. Codec and speaker work never run on the video or TLS reader thread. */
-internal class AudioPlayback {
+internal class AudioPlayback(initialMuted: Boolean) {
     private data class Packet(val sequence: Long, val segmentStart: Boolean, val bytes: ByteArray)
-    private data class Work(val format: StreamAudio.Format?, val packet: Packet?)
+    private data class Work(val format: StreamAudio.Format?, val packet: Packet?, val muted: Boolean)
 
     private val lock = Object()
     private val inbox = ArrayDeque<Packet>()
     private var epoch: Int? = null
     private var pendingFormat: StreamAudio.Format? = null
+    private var muted = initialMuted
+    private var muteChanged = false
     private var worker: Thread? = null
     @Volatile private var closed = false
     private var minimumOffsetMs = Double.POSITIVE_INFINITY
@@ -58,6 +60,12 @@ internal class AudioPlayback {
         lock.notifyAll()
     }
 
+    fun setMuted(value: Boolean) = synchronized(lock) {
+        muted = value
+        muteChanged = true
+        lock.notifyAll()
+    }
+
     fun close() = synchronized(lock) {
         closed = true
         inbox.clear()
@@ -66,13 +74,14 @@ internal class AudioPlayback {
     }
 
     private fun nextWork(drain: Boolean): Work? = synchronized(lock) {
-        if (!closed && pendingFormat == null && inbox.isEmpty()) {
+        if (!closed && !muteChanged && pendingFormat == null && inbox.isEmpty()) {
             if (drain) lock.wait(8) else lock.wait()
         }
         if (closed) return@synchronized null
         val format = pendingFormat
         pendingFormat = null
-        Work(format, inbox.removeFirstOrNull())
+        muteChanged = false
+        Work(format, inbox.removeFirstOrNull(), muted)
     }
 
     private fun play() {
@@ -113,7 +122,7 @@ internal class AudioPlayback {
                             null
                         }
                     }
-                    sink?.drain()
+                    sink?.drain(work.muted)
                 } catch (failure: Exception) {
                     Log.w(TAG, "audio playback: ${failure.message}")
                     sink?.close()
@@ -143,6 +152,7 @@ internal class AudioPlayback {
         private val packetDurationUs = format.framesPerPacket * 1_000_000L / StreamAudio.RATE
         private var ptsUs = 0L
         private var track: AudioTrack? = null
+        private var muted = false
         private var released = false
         private var bytesPerFrame = 4
         var skipFrames = 0
@@ -158,7 +168,11 @@ internal class AudioPlayback {
             return true
         }
 
-        fun drain() {
+        fun drain(mute: Boolean) {
+            if (muted != mute) {
+                muted = mute
+                track?.setVolume(if (muted) 0f else 1f)
+            }
             while (true) {
                 when (val index = codec.dequeueOutputBuffer(info, 0)) {
                     MediaCodec.INFO_TRY_AGAIN_LATER -> return
@@ -210,6 +224,7 @@ internal class AudioPlayback {
             try {
                 check(output.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack failed to initialize" }
                 if (Build.VERSION.SDK_INT >= 31) output.setStartThresholdInFrames(minOf(output.bufferSizeInFrames, rate / 25))
+                output.setVolume(if (muted) 0f else 1f)
                 output.play()
                 track = output
             } catch (failure: Exception) {

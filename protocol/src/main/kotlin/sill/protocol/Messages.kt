@@ -134,10 +134,17 @@ object Payloads {
     }
 
     /** The stream panel's size in points (dp here); `scale` nil leaves the Mac's windows alone. */
-    fun viewport(width: Double, height: Double, fps: Int, scale: Double? = null): Map<String, Any?> {
+    fun viewport(
+        width: Double,
+        height: Double,
+        fps: Int,
+        scale: Double? = null,
+        keepWindowOnDisplay: Boolean? = null,
+    ): Map<String, Any?> {
         val m = linkedMapOf<String, Any?>("width" to width, "height" to height)
         if (scale != null) m["scale"] = scale
         m["fps"] = fps
+        if (keepWindowOnDisplay != null) m["keepWindowOnDisplay"] = keepWindowOnDisplay
         return m
     }
 

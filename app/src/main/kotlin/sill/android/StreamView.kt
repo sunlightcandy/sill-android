@@ -55,6 +55,8 @@ class StreamView(
     context: Context,
     private val send: (Map<String, Any?>) -> Unit,
     private val onWindows: () -> Unit,
+    initialMuted: Boolean,
+    private val onMuteChange: (Boolean) -> Unit,
     private val onFitMac: () -> Unit,
     private val onDisconnect: () -> Unit,
 ) : FrameLayout(context) {
@@ -112,13 +114,21 @@ class StreamView(
         barButton("Windows") { onWindows() }
         drawButton = barButton("Draw") { drawMode = !drawMode; onDrawModeChange(drawMode) }
         drawButton.contentDescription = "Draw mode"
+        val muteButton = barButton(context.getString(R.string.mute_stream_audio)) { button ->
+            val muted = !button.isSelected
+            button.isSelected = muted
+            styleBar(button, muted)
+            onMuteChange(muted)
+        }
+        muteButton.isSelected = initialMuted
+        styleBar(muteButton, initialMuted)
         barButton("Keyboard") { toggleKeyboard() }
         barButton(context.getString(R.string.fit_mac_panel)) {
             touch.stopMomentum()
             resetZoom()
             onFitMac()
         }.tooltipText = context.getString(R.string.fit_mac_panel_description)
-        fitButton = barButton("Fit") { resetZoom() }
+        fitButton = barButton("Reset Zoom") { resetZoom() }
         fitButton.visibility = GONE
         barButton("✕") { onDisconnect() }
         val barScroll = HorizontalScrollView(context).apply {
@@ -156,9 +166,9 @@ class StreamView(
             keyboardShown = ime > 0
             if (wasShown && !keyboardShown) keyRowScroll.visibility = GONE
             if (keyboardShown) keyRowScroll.visibility = VISIBLE
-            (bar.layoutParams as LayoutParams).topMargin = sys.top + dp(4)
+            (barScroll.layoutParams as LayoutParams).topMargin = sys.top + dp(4)
             (keyRowScroll.layoutParams as LayoutParams).bottomMargin = ime
-            bar.requestLayout(); keyRowScroll.requestLayout()
+            barScroll.requestLayout(); keyRowScroll.requestLayout()
             requestLayout()
             insets
         }
@@ -665,7 +675,7 @@ class StreamView(
 
     // --- Bar and key row ---
 
-    private fun barButton(label: String, action: () -> Unit): Button {
+    private fun barButton(label: String, action: (Button) -> Unit): Button {
         val b = Button(context)
         b.text = label
         b.isAllCaps = false
@@ -675,7 +685,7 @@ class StreamView(
         b.minWidth = dp(44); b.minimumWidth = dp(44)
         b.minHeight = dp(36); b.minimumHeight = dp(36)
         b.setPadding(dp(10), 0, dp(10), 0)
-        b.setOnClickListener { action() }
+        b.setOnClickListener { action(b) }
         bar.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)))
         return b
     }

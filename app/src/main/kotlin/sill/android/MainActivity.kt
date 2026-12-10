@@ -68,7 +68,6 @@ class MainActivity : Activity() {
 
     // Stream screen.
     private var streamView: StreamView? = null
-    private var fitMacPanel = false
     private val diagnostics = VideoDiagnostics()
     private val decoder = VideoDecoder(
         diagnostics,
@@ -591,7 +590,7 @@ class MainActivity : Activity() {
         userEnded = false
         current = c
         setStatus(if (reconnectAttempt > 0) "Reconnecting to ${c.name}…" else "Connecting to ${c.name}…")
-        val audio = AudioPlayback()
+        val audio = AudioPlayback(getSharedPreferences("sill", MODE_PRIVATE).getBoolean("muteStream", false))
         lateinit var s: Session
         s = Session(c.target, store.identity, store.deviceName, BuildInfo.VERSION, BuildInfo.BUILD,
             listenerFor(audio) { s }, initialSource = recoverySource, initialHostLaunchID = recoveryHostLaunchID,
@@ -609,7 +608,7 @@ class MainActivity : Activity() {
                     recoveryHostLaunchID = null
                     reconnectAttempt = 0
                     c.mac?.let { m -> if (m.lastHost != c.target.host || m.lastPort != c.target.port) { m.lastHost = c.target.host; m.lastPort = c.target.port; store.save(m) } }
-                    showStream()
+                    showStream(audio)
                     // The first viewport once the stream screen has its size.
                     whenLaidOut(streamView!!) { if (session === s) s.start(viewport()) }
                 }
@@ -644,7 +643,7 @@ class MainActivity : Activity() {
         // room for format changes and Wi-Fi bursts, so request 60 fps on a fresh session.
         val fps = if (latencyRecoveries == 0) 60 else 30
         diagnostics.record { event("viewport width_dp=${w.toInt()} height_dp=${h.toInt()} requested_fps=$fps") }
-        return Payloads.viewport(w, h, fps, scale = if (fitMacPanel) 1.0 else null)
+        return Payloads.viewport(w, h, fps, scale = 1.0, keepWindowOnDisplay = true)
     }
 
     /** A session's events; its end counts only while it is still the current session. */
@@ -780,7 +779,6 @@ class MainActivity : Activity() {
         session = null
         showConnect()
         if (byUser) {
-            fitMacPanel = false
             current = null
             setStatus(null)
         }
@@ -841,16 +839,21 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- Screens
 
-    private fun showStream() {
+    private fun showStream(audio: AudioPlayback) {
         if (streamView != null) return
+        val prefs = getSharedPreferences("sill", MODE_PRIVATE)
         val sv = StreamView(
             this,
             send = { e -> session?.input(e) },
             onWindows = ::pickWindow,
+            initialMuted = prefs.getBoolean("muteStream", false),
+            onMuteChange = { muted ->
+                audio.setMuted(muted)
+                prefs.edit().putBoolean("muteStream", muted).apply()
+            },
             onFitMac = ::fitCurrentPanel,
             onDisconnect = ::confirmDisconnect,
         )
-        val prefs = getSharedPreferences("sill", MODE_PRIVATE)
         sv.drawMode = prefs.getBoolean("drawMode", false)
         sv.onDrawModeChange = { on -> prefs.edit().putBoolean("drawMode", on).apply() }
         sv.addSurfaceCallback(object : SurfaceHolder.Callback {
@@ -877,13 +880,16 @@ class MainActivity : Activity() {
     private fun fitCurrentPanel() {
         val s = session ?: return
         val view = streamView ?: return
-        whenLaidOut(view) {
-            if (session === s && streamView === view) {
-                fitMacPanel = true
-                diagnostics.record { event("manual_fit_requested") }
-                s.viewport(viewport(), force = true)
-            }
+        if (s.windowList?.active !is Source.Window) {
+            android.widget.Toast.makeText(this, R.string.fit_mac_panel_select_window, android.widget.Toast.LENGTH_SHORT).show()
+            return
         }
+        // Zoom can request a layout without changing the panel's bounds. Send the known size
+        // directly so the button does not depend on a layout callback to reach the Mac.
+        if (view.width <= 0 || view.height <= 0) return
+        diagnostics.record { event("manual_fit_requested") }
+        s.viewport(viewport(), force = true)
+        android.widget.Toast.makeText(this, R.string.fit_mac_panel_requested, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun showConnect() {
@@ -909,7 +915,11 @@ class MainActivity : Activity() {
         items.add(Triple("Desktop", null) { s.select(Source.Desktop) })
         wl?.windows?.forEach { w ->
             val label = if (w.title.isBlank()) w.appName else "${w.appName} — ${w.title}"
-            items.add(Triple(label, w.bundleID) { s.select(Source.Window(w.id)) })
+            items.add(Triple(label, w.bundleID) {
+                val view = streamView
+                if (view != null && view.width > 0 && view.height > 0) s.viewport(viewport())
+                s.select(Source.Window(w.id))
+            })
         }
         items.add(Triple("Open an app…", null) { pickApp() })
 

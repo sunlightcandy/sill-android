@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.6
+
+Fits the selected Mac window to the phone automatically. The Fit button confirms the request, and Mute beside Draw silences stream audio on the phone. Mac build 4 keeps Fold7 picks on their current display.
+
 ### 0.1.5
 
 Keeps HEVC keyframes and reference frames through short bursts and writes video directly into decoder input buffers. Requests 60 fps by default and 30 fps after a reconnect caused by sustained backlog. Fit stops scroll momentum and resends the current panel size. [View commit](https://github.com/sunlightcandy/sill-android/commit/0e36cd2f37559d48c7f170dfbdcc5fa6b832a0cf)
