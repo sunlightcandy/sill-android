@@ -74,6 +74,7 @@ class Session(
     @Volatile private var lastReceived = System.nanoTime()
     @Volatile private var goodbye: Goodbye? = null
     @Volatile private var connectedAt = 0L
+    private var lastViewport: Map<String, Any?>? = null
     private val receiveLag = ReceiveLag()
     private val videoTail = VideoTailRefresh()
     private val keyframeRecovery = KeyframeRecovery()
@@ -117,7 +118,7 @@ class Session(
     /** Starts the reader and the timers; call after [connect], with the first viewport. */
     fun start(viewport: Map<String, Any?>) {
         if (ended.get()) return          // refused or closed already (the hello's write can end it)
-        sendJson(Kind.VIEWPORT, viewport)
+        sendViewport(viewport)
         lastReceived = System.nanoTime()
         video.start()
         Thread({ readLoop() }, "sill-reader").apply { isDaemon = true }.start()
@@ -170,7 +171,16 @@ class Session(
         return true
     }
 
-    fun viewport(v: Map<String, Any?>) = sendJson(Kind.VIEWPORT, v)
+    /** Layout can fire before start; start sends the measured viewport once. */
+    @Synchronized fun viewport(v: Map<String, Any?>, force: Boolean = false) {
+        if (lastViewport == null || (!force && v == lastViewport)) return
+        sendViewport(v)
+    }
+
+    @Synchronized private fun sendViewport(v: Map<String, Any?>) {
+        lastViewport = v
+        sendJson(Kind.VIEWPORT, v)
+    }
 
     fun launchApp(bundleID: String) {
         lastPick = System.currentTimeMillis()

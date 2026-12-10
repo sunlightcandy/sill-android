@@ -6,9 +6,10 @@ internal class VideoInbox(
     private val onFrame: (Message) -> Unit,
     private val onOverflow: (Int) -> Unit,
     private val onFailure: (Exception) -> Unit,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private val lock = Object()
-    private val frames = ArrayDeque<Message>()
+    private val frames = VideoQueue<Message>()
     private var latestParameters: ParameterSets? = null
     private var pendingParameters: ParameterSets? = null
     private var waitingForKeyframe = true
@@ -31,17 +32,18 @@ internal class VideoInbox(
 
     fun offer(frame: Message): Unit = synchronized(lock) {
         if (closed || (waitingForKeyframe && !frame.isKeyframe)) return
+        val now = nowMs()
         if (frame.isKeyframe) {
             frames.clear()
             waitingForKeyframe = false
-        } else if (frames.size >= 3) {
+        } else if (frames.wouldOverflow(frame.payload.size, now)) {
             droppedFrames += frames.size + 1
             frames.clear()
             waitingForKeyframe = true
             lock.notifyAll()
             return
         }
-        frames.addLast(frame)
+        frames.add(frame, frame.payload.size, now)
         lock.notifyAll()
     }
 

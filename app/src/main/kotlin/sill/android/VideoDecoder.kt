@@ -10,6 +10,7 @@ import android.util.Log
 import android.view.Surface
 import sill.protocol.Hevc
 import sill.protocol.ParameterSets
+import sill.protocol.VideoQueue
 import java.nio.ByteBuffer
 
 /**
@@ -28,7 +29,7 @@ internal class VideoDecoder(
     private val onPictureBack: () -> Unit,
     private val onVideoSize: (width: Int, height: Int) -> Unit,
 ) {
-    private class Frame(val data: ByteArray, val keyframe: Boolean, val ptsUs: Long)
+    private data class Frame(val data: ByteArray, val nalLength: Int, val keyframe: Boolean, val ptsUs: Long)
 
     private val lock = Object()
     private var surface: Surface? = null
@@ -36,7 +37,7 @@ internal class VideoDecoder(
     private var size: Hevc.Size? = null
     private var codec: MediaCodec? = null
     private var generation = 0
-    private val queue = ArrayDeque<Frame>()
+    private val queue = VideoQueue<Frame>()
     private var lastKeyframe: Frame? = null
     private var needKeyframe = true
     private var pictureInterrupted = false
@@ -70,38 +71,31 @@ internal class VideoDecoder(
         configure()
     }
 
-    /** From the reader thread; never blocks on the codec. */
-    fun onFrame(payload: ByteArray, keyframe: Boolean) {
-        val s = synchronized(lock) { sets } ?: return
-        val data = Hevc.toAnnexB(payload, s.nalLength)
-        synchronized(lock) {
-            if (sets !== s) return
-            if (data == null) {
-                interruptPicture("invalid_frame")
-                return
-            }
-            val f = Frame(data, keyframe, maxOf(nowUs(), lastQueuedUs + 1))
-            if (keyframe) {
-                lastKeyframe = f
-                queue.clear()          // a keyframe makes everything before it moot
-            } else if (needKeyframe && !keyframeInFlight && queue.none { it.keyframe }) {
-                diagnostics.record { skipWhileWaiting() }
-                return
-            } else if (queue.size >= MAX_QUEUED) {
-                diagnostics.record { overflow(queue.size) }
-                droppedFrames += queue.size + 1
-                interruptPicture("decoder_overflow")
-                return
-            }
-            if (codec == null) return  // kept as lastKeyframe for when the codec exists
-            enqueue(f)
+    /** Hand off compressed frames in wire order. Only the codec's feeder converts their NAL units. */
+    fun onFrame(payload: ByteArray, keyframe: Boolean): Unit = synchronized(lock) {
+        val s = sets ?: return
+        val now = nowUs()
+        val f = Frame(payload, s.nalLength, keyframe, maxOf(now, lastQueuedUs + 1))
+        if (keyframe) {
+            lastKeyframe = f
+            queue.clear()          // a keyframe makes everything before it moot
+        } else if (needKeyframe && !keyframeInFlight && !queue.any { it.keyframe }) {
+            diagnostics.record { skipWhileWaiting() }
+            return
+        } else if (queue.wouldOverflow(payload.size, now / 1_000)) {
+            diagnostics.record { overflow(queue.size) }
+            droppedFrames += queue.size + 1
+            interruptPicture("decoder_overflow")
+            return
         }
+        if (codec == null) return  // kept as lastKeyframe for when the codec exists
+        enqueue(f)
     }
 
     fun onFramesLost() = synchronized(lock) { interruptPicture("handoff_overflow") }
 
     private fun enqueue(frame: Frame) {
-        queue.addLast(frame)
+        queue.add(frame, frame.data.size, nowUs() / 1_000)
         lastQueuedUs = frame.ptsUs
         if (pendingSinceUs == null) pendingSinceUs = nowUs()
         diagnostics.record { queued(queue.size) }
@@ -220,10 +214,9 @@ internal class VideoDecoder(
                     while (index < 0 && alive(gen)) index = c.dequeueInputBuffer(20_000)
                     if (index < 0) break
                     val buf = c.getInputBuffer(index)
-                    val usable = buf != null && f.data.size <= buf.capacity()
-                    if (usable) {
-                        checkNotNull(buf).clear()
-                        buf.put(f.data)
+                    val written = if (buf == null) -1 else {
+                        buf.clear()
+                        Hevc.writeAnnexB(f.data, f.nalLength, buf)
                     }
                     synchronized(lock) {
                         if (generation != gen) return@synchronized
@@ -232,12 +225,12 @@ internal class VideoDecoder(
                             return@synchronized
                         }
                         keyframeInFlight = false
-                        if (!usable) {
+                        if (written <= 0) {
                             c.queueInputBuffer(index, 0, 0, 0, 0)
-                            interruptPicture("unusable_input_buffer")
+                            interruptPicture("invalid_or_oversized_input")
                             return@synchronized
                         }
-                        c.queueInputBuffer(index, 0, f.data.size, f.ptsUs,
+                        c.queueInputBuffer(index, 0, written, f.ptsUs,
                             if (f.keyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
                         needKeyframe = false
                         if (f.keyframe && pictureInterrupted && recoveryKeyframeUs == null) {
@@ -316,12 +309,10 @@ internal class VideoDecoder(
     private fun nowUs() = SystemClock.elapsedRealtimeNanos() / 1_000
 
     // An old cached frame needs a fresh timestamp after a Surface/codec recreation.
-    private fun Frame.copyForCodec() = Frame(data, keyframe, maxOf(nowUs(), lastQueuedUs + 1))
+    private fun Frame.copyForCodec() = copy(ptsUs = maxOf(nowUs(), lastQueuedUs + 1))
 
     companion object {
         private const val TAG = "SillDecoder"
         private const val OUTPUT_TIMEOUT_US = 500_000L
-        /** Frames waiting for the codec before the deltas are given up (about 50 ms at 60 fps). */
-        private const val MAX_QUEUED = 3
     }
 }

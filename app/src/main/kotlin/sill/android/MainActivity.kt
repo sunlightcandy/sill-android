@@ -640,14 +640,9 @@ class MainActivity : Activity() {
 
     private fun viewport(): Map<String, Any?> {
         val (w, h) = streamView?.panelSizeDp() ?: (800.0 to 450.0)
-        @Suppress("DEPRECATION")
-        val rate = (if (Build.VERSION.SDK_INT >= 30) display?.refreshRate else windowManager.defaultDisplay.refreshRate) ?: 60f
-        val nativeFps = when { rate >= 110 -> 120; rate >= 85 -> 90; else -> 60 }
-        val fps = when (latencyRecoveries) {
-            0 -> nativeFps
-            1 -> minOf(nativeFps, 60)
-            else -> minOf(nativeFps, 30)
-        }
+        // The Fold's panel can run at 120 Hz. The live HEVC path must also have
+        // room for format changes and Wi-Fi bursts, so request 60 fps on a fresh session.
+        val fps = if (latencyRecoveries == 0) 60 else 30
         diagnostics.record { event("viewport width_dp=${w.toInt()} height_dp=${h.toInt()} requested_fps=$fps") }
         return Payloads.viewport(w, h, fps, scale = if (fitMacPanel) 1.0 else null)
     }
@@ -885,7 +880,8 @@ class MainActivity : Activity() {
         whenLaidOut(view) {
             if (session === s && streamView === view) {
                 fitMacPanel = true
-                s.viewport(viewport())
+                diagnostics.record { event("manual_fit_requested") }
+                s.viewport(viewport(), force = true)
             }
         }
     }

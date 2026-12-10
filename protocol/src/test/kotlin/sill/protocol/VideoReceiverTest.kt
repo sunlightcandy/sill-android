@@ -1,9 +1,11 @@
 package sill.protocol
 
+import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit.SECONDS
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -49,11 +51,58 @@ class VideoReceiverTest {
         refresh.refreshIfDue(2000) { error("The tail already has a keyframe") }
     }
 
-    @Test fun slowDecoderDoesNotBlockReceiverAndRecoversAtFreshKeyframe() {
+    @Test fun shortBurstDuringCodecStartPreservesKeyframeAndItsDeltas() {
+        withBlockedVideoInbox { inbox, now, resume, events ->
+            for (id in 1..11) {
+                now((id - 1) * 8L)
+                inbox.offer(frame(id, key = id == 1))
+            }
+            resume()
+            assertEquals("format", events.poll(3, SECONDS))
+            for (id in 1..11) assertEquals("frame:$id", events.poll(3, SECONDS))
+        }
+    }
+
+    @Test fun staleChainIsDroppedAndRecoveryPreservesOrdering() {
+        withBlockedVideoInbox { inbox, now, resume, events ->
+            inbox.offer(frame(1, true))
+            now(149)
+            inbox.offer(frame(2, false))
+            now(150)
+            inbox.offer(frame(3, false))
+            inbox.offer(frame(4, false))
+            inbox.offer(frame(5, true))
+            inbox.offer(frame(6, false))
+            resume()
+            assertEquals("format", events.poll(3, SECONDS))
+            assertEquals("drop:3", events.poll(3, SECONDS))
+            assertEquals("frame:5", events.poll(3, SECONDS))
+            assertEquals("frame:6", events.poll(3, SECONDS))
+        }
+    }
+
+    @Test fun decoderBufferReceivesAnnexBWithoutAnIntermediateArray() {
+        val data = byteArrayOf(0, 2, 3, 4, 0, 1, 5)
+        val expected = byteArrayOf(0, 0, 0, 1, 3, 4, 0, 0, 0, 1, 5)
+        val buffer = ByteBuffer.allocateDirect(expected.size)
+        assertEquals(expected.size, Hevc.writeAnnexB(data, 2, buffer))
+        buffer.flip()
+        assertContentEquals(expected, ByteArray(buffer.remaining()).also { buffer.get(it) })
+        buffer.clear()
+        assertEquals(-1, Hevc.writeAnnexB(data.dropLast(1).toByteArray(), 2, buffer))
+        assertEquals(0, buffer.position())
+        assertEquals(-1, Hevc.writeAnnexB(data, 2, ByteBuffer.allocateDirect(10)))
+    }
+
+    private fun frame(number: Int, key: Boolean) = Message(Kind.FRAME, 1.0, key, byteArrayOf(number.toByte()))
+
+    private fun withBlockedVideoInbox(
+        test: (VideoInbox, (Long) -> Unit, () -> Unit, LinkedBlockingQueue<String>) -> Unit,
+    ) {
+        var now = 0L
         val entered = CountDownLatch(1)
         val resume = CountDownLatch(1)
         val events = LinkedBlockingQueue<String>()
-        fun frame(number: Int, key: Boolean) = Message(Kind.FRAME, 1.0, key, byteArrayOf(number.toByte()))
         val inbox = VideoInbox(
             onParameters = {
                 entered.countDown()
@@ -63,21 +112,13 @@ class VideoReceiverTest {
             onFrame = { events.add("frame:${it.payload[0]}") },
             onOverflow = { events.add("drop:$it") },
             onFailure = { events.add("failure") },
+            nowMs = { now },
         )
         inbox.start()
         try {
             inbox.parameters(ParameterSets(4, listOf(byteArrayOf(0x42))))
             assertTrue(entered.await(3, SECONDS))
-            inbox.offer(frame(1, true))
-            for (id in 2..5) inbox.offer(frame(id, false))
-            inbox.offer(frame(6, true))
-            inbox.offer(frame(7, false))
-            assertTrue(events.isEmpty())
-            resume.countDown()
-            assertEquals("format", events.poll(3, SECONDS))
-            assertEquals("drop:4", events.poll(3, SECONDS))
-            assertEquals("frame:6", events.poll(3, SECONDS))
-            assertEquals("frame:7", events.poll(3, SECONDS))
+            test(inbox, { now = it }, { resume.countDown() }, events)
         } finally {
             resume.countDown()
             inbox.close()

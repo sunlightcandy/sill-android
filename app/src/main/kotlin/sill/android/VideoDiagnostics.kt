@@ -76,7 +76,7 @@ internal class VideoDiagnostics {
         }
         lastOutput = now
         output++
-        val codecUs = now / 1000 - ptsUs
+        val codecUs = android.os.SystemClock.elapsedRealtimeNanos() / 1000 - ptsUs
         if (ptsUs > 0 && codecUs >= 0) maxCodecMs = maxOf(maxCodecMs, codecUs / 1000)
     }
 

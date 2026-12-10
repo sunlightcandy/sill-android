@@ -114,6 +114,7 @@ class StreamView(
         drawButton.contentDescription = "Draw mode"
         barButton("Keyboard") { toggleKeyboard() }
         barButton(context.getString(R.string.fit_mac_panel)) {
+            touch.stopMomentum()
             resetZoom()
             onFitMac()
         }.tooltipText = context.getString(R.string.fit_mac_panel_description)
@@ -423,6 +424,8 @@ class StreamView(
         private var twoDownTime = 0L
         private val velocity = VelocityTracker()
         private val momentum = Momentum()
+
+        fun stopMomentum() = momentum.stop()
 
         private val holdRunnable = Runnable {
             if (mode == Mode.PENDING) {

@@ -1,6 +1,7 @@
 package sill.protocol
 
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 
 /**
  * HEVC as the Mac sends it: kind 0 carries VPS/SPS/PPS (`nalLen(1) count(1)` then per set
@@ -46,20 +47,45 @@ class ParameterSets(val nalLength: Int, val sets: List<ByteArray>) {
 object Hevc {
     /** Rewrites length-prefixed NAL units as Annex B, into a new array. Null if malformed. */
     fun toAnnexB(frame: ByteArray, nalLength: Int): ByteArray? {
-        if (nalLength !in 1..4) return null
         val out = ByteArrayOutputStream(frame.size + 16)
-        var off = 0
-        while (off < frame.size) {
-            if (off + nalLength > frame.size) return null
-            var len = 0L
-            for (i in 0 until nalLength) len = (len shl 8) or (frame[off + i].toLong() and 0xFF)
-            off += nalLength
-            if (len <= 0 || off + len > frame.size) return null
-            out.write(ParameterSets.START_CODE)
-            out.write(frame, off, len.toInt())
-            off += len.toInt()
-        }
+        if (!forEachNal(frame, nalLength) { offset, size ->
+                out.write(ParameterSets.START_CODE)
+                out.write(frame, offset, size)
+            }) return null
         return out.toByteArray()
+    }
+
+    /** Writes into a MediaCodec input buffer without building a second copy of the frame. */
+    fun writeAnnexB(frame: ByteArray, nalLength: Int, destination: ByteBuffer): Int {
+        val start = destination.position()
+        val valid = forEachNal(frame, nalLength) { offset, size ->
+            if (destination.remaining() < ParameterSets.START_CODE.size + size) {
+                destination.position(start)
+                return -1
+            }
+            destination.put(ParameterSets.START_CODE)
+            destination.put(frame, offset, size)
+        }
+        if (!valid) {
+            destination.position(start)
+            return -1
+        }
+        return destination.position() - start
+    }
+
+    private inline fun forEachNal(frame: ByteArray, nalLength: Int, write: (Int, Int) -> Unit): Boolean {
+        if (nalLength !in 1..4) return false
+        var offset = 0
+        while (offset < frame.size) {
+            if (offset + nalLength > frame.size) return false
+            var length = 0L
+            repeat(nalLength) { length = (length shl 8) or (frame[offset + it].toLong() and 0xFF) }
+            offset += nalLength
+            if (length <= 0 || length > frame.size - offset) return false
+            write(offset, length.toInt())
+            offset += length.toInt()
+        }
+        return true
     }
 
     /** The picture's displayed size from an SPS NAL unit (with its 2-byte header), cropping included. */
