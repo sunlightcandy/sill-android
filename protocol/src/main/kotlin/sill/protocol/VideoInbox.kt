@@ -12,6 +12,7 @@ internal class VideoInbox(
     private var latestParameters: ParameterSets? = null
     private var pendingParameters: ParameterSets? = null
     private var waitingForKeyframe = true
+    private var droppedFrames = 0
     private var closed = false
     private val worker = Thread({
         try { drain() } catch (e: Exception) { onFailure(e) }
@@ -28,23 +29,20 @@ internal class VideoInbox(
         lock.notifyAll()
     }
 
-    fun offer(frame: Message) {
-        val dropped = synchronized(lock) {
-            if (closed || (waitingForKeyframe && !frame.isKeyframe)) return
-            if (frame.isKeyframe) {
-                frames.clear()
-                waitingForKeyframe = false
-            } else if (frames.size >= 3) {
-                val count = frames.size + 1
-                frames.clear()
-                waitingForKeyframe = true
-                return@synchronized count
-            }
-            frames.addLast(frame)
+    fun offer(frame: Message): Unit = synchronized(lock) {
+        if (closed || (waitingForKeyframe && !frame.isKeyframe)) return
+        if (frame.isKeyframe) {
+            frames.clear()
+            waitingForKeyframe = false
+        } else if (frames.size >= 3) {
+            droppedFrames += frames.size + 1
+            frames.clear()
+            waitingForKeyframe = true
             lock.notifyAll()
-            0
+            return
         }
-        if (dropped > 0) onOverflow(dropped)
+        frames.addLast(frame)
+        lock.notifyAll()
     }
 
     fun close() = synchronized(lock) {
@@ -56,14 +54,17 @@ internal class VideoInbox(
 
     private fun drain() {
         while (true) {
-            val (parameters, frame) = synchronized(lock) {
-                while (!closed && pendingParameters == null && frames.isEmpty()) lock.wait()
+            val (parameters, dropped, frame) = synchronized(lock) {
+                while (!closed && pendingParameters == null && droppedFrames == 0 && frames.isEmpty()) lock.wait()
                 if (closed) return
                 val format = pendingParameters
+                val lost = droppedFrames
                 pendingParameters = null
-                format to if (format == null) frames.removeFirst() else null
+                droppedFrames = 0
+                Triple(format, lost, if (format == null && lost == 0) frames.removeFirst() else null)
             }
             parameters?.let(onParameters)
+            if (dropped > 0) onOverflow(dropped)
             frame?.let(onFrame)
         }
     }

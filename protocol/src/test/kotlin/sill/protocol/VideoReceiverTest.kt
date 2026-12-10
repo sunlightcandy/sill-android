@@ -27,6 +27,28 @@ class VideoReceiverTest {
         assertNull(lag.observe(epoch + 2, 4600))
     }
 
+    @Test fun quietTailRefreshSurvivesThrottlingAndDoesNotLoopOnAStillPicture() {
+        val refresh = VideoTailRefresh()
+        var requests = 0
+        refresh.received(keyframe = false, nowMs = 100)
+        refresh.received(keyframe = false, nowMs = 200)
+        refresh.refreshIfDue(1199) { requests++; true }
+        assertEquals(0, requests)
+        refresh.refreshIfDue(1200) { requests++; false }
+        refresh.refreshIfDue(2200) { requests++; true }
+        refresh.refreshIfDue(3200) { requests++; true }
+        refresh.received(keyframe = true, nowMs = 3300)
+        refresh.refreshIfDue(5000) { requests++; true }
+        assertEquals(2, requests)
+    }
+
+    @Test fun keyframeAlreadyReceivedCancelsTheTailRefresh() {
+        val refresh = VideoTailRefresh()
+        refresh.received(keyframe = false, nowMs = 100)
+        refresh.received(keyframe = true, nowMs = 200)
+        refresh.refreshIfDue(2000) { error("The tail already has a keyframe") }
+    }
+
     @Test fun slowDecoderDoesNotBlockReceiverAndRecoversAtFreshKeyframe() {
         val entered = CountDownLatch(1)
         val resume = CountDownLatch(1)
@@ -50,9 +72,10 @@ class VideoReceiverTest {
             for (id in 2..5) inbox.offer(frame(id, false))
             inbox.offer(frame(6, true))
             inbox.offer(frame(7, false))
-            assertEquals("drop:4", events.poll(3, SECONDS))
+            assertTrue(events.isEmpty())
             resume.countDown()
             assertEquals("format", events.poll(3, SECONDS))
+            assertEquals("drop:4", events.poll(3, SECONDS))
             assertEquals("frame:6", events.poll(3, SECONDS))
             assertEquals("frame:7", events.poll(3, SECONDS))
         } finally {

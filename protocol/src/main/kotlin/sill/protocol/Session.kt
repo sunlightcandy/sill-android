@@ -73,13 +73,14 @@ class Session(
     @Volatile private var goodbye: Goodbye? = null
     @Volatile private var connectedAt = 0L
     private val receiveLag = ReceiveLag()
+    private val videoTail = VideoTailRefresh()
+    private val keyframeRecovery = KeyframeRecovery()
     private val lastKeyframeRequestMs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE / 2)
     private val video = VideoInbox(
         onParameters = { if (!ended.get()) listener.onParameterSets(it) },
         onFrame = { if (!ended.get()) listener.onFrame(it.payload, it.isKeyframe, it.timestamp) },
         onOverflow = { dropped ->
             listener.onVideoInboxOverflow(dropped)
-            requestKeyframe()
         },
         onFailure = { end(null, it) },
     )
@@ -154,7 +155,11 @@ class Session(
 
     fun input(event: Map<String, Any?>) = sendJson(Kind.INPUT, event)
 
-    fun requestKeyframe(): Boolean {
+    fun videoInterrupted() = keyframeRecovery.interrupted(System.nanoTime() / 1_000_000)
+
+    fun videoRecovered() = keyframeRecovery.pictureBack(System.nanoTime() / 1_000_000)
+
+    private fun requestKeyframe(): Boolean {
         if (ended.get() || target.plain) return false
         val now = System.nanoTime() / 1_000_000
         val last = lastKeyframeRequestMs.get()
@@ -200,6 +205,7 @@ class Session(
                     val age = ((Wire.now() - m.timestamp) * 1000).toInt()
                     if (age in 0..60_000) frameAges.add(age)
                 }
+                videoTail.received(m.isKeyframe, System.nanoTime() / 1_000_000)
                 listener.onReceivedFrame(m.isKeyframe)
                 val lag = receiveLag.observe(m.timestamp, System.nanoTime() / 1_000_000)
                 if (lag != null) end(null, BackloggedVideo(lag)) else video.offer(m)
@@ -261,6 +267,12 @@ class Session(
         if (silentFor > limit) {
             end(null, IOException("The Mac stopped answering."))
             return
+        }
+        if (!target.plain) {
+            val now = System.nanoTime() / 1_000_000
+            if (!keyframeRecovery.refreshIfDue(now, worstRtt, ::requestKeyframe)) {
+                videoTail.refreshIfDue(now, ::requestKeyframe)
+            }
         }
         val b = ByteBuffer.allocate(8).putDouble(System.nanoTime() / 1e9).array()
         send(Kind.PING, b)

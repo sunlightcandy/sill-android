@@ -68,9 +68,11 @@ class MainActivity : Activity() {
     // Stream screen.
     private var streamView: StreamView? = null
     private val diagnostics = VideoDiagnostics()
-    private val decoder = VideoDecoder(diagnostics, {
-        if (session?.requestKeyframe() == true) diagnostics.record { event("keyframe_request reason=decoder") }
-    }) { w, h -> main.post { streamView?.setVideoSize(w, h) } }
+    private val decoder = VideoDecoder(
+        diagnostics,
+        onNeedsKeyframe = { session?.videoInterrupted() },
+        onPictureBack = { session?.videoRecovered() },
+    ) { w, h -> main.post { streamView?.setVideoSize(w, h) } }
 
     // The session and what it has said.
     @Volatile private var session: Session? = null
@@ -656,7 +658,9 @@ class MainActivity : Activity() {
             if (session === self()) decoder.onFrame(payload, keyframe)
         }
         override fun onVideoInboxOverflow(dropped: Int) {
+            if (session !== self()) return
             diagnostics.record { event("video_handoff_overflow dropped=$dropped") }
+            decoder.onFramesLost()
         }
         override fun onVideoStats(rttMs: Int, rttMaxMs: Int) = diagnostics.record { sample(rttMs, rttMaxMs) }
         override fun onThumbnail(windowID: Long, jpeg: ByteArray) { thumbnails[windowID] = jpeg }
