@@ -643,11 +643,11 @@ class MainActivity : Activity() {
         // The Fold's panel can run at 120 Hz. The live HEVC path must also have
         // room for format changes and Wi-Fi bursts, so request 60 fps on a fresh session.
         val fps = if (latencyRecoveries == 0) 60 else 30
-        val payload = Payloads.fittedViewport(w, h, fps)
+        val payload = Payloads.compactViewport(w, h, fps)
         diagnostics.record {
             event("viewport width_dp=${w.toInt()} height_dp=${h.toInt()} " +
                 "wire_width=${payload["width"]} wire_height=${payload["height"]} " +
-                "fit_scale=${payload["scale"]} requested_fps=$fps")
+                "fit_scale=${payload["scale"] ?: "off"} requested_fps=$fps")
         }
         return payload
     }

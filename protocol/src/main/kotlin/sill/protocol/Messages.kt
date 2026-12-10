@@ -147,19 +147,19 @@ object Payloads {
     }
 
     /**
-     * The Mac derives its window size from panel / scale, but reserves a virtual display
-     * for the largest layout the panel could need at 0.5×. Report a compact phone-sized
-     * panel and scale both axes together so the requested window dimensions stay the same.
-     * A scale of at least 0.5 keeps larger windows within the reserved panel envelope.
+     * Keep the aspect and compact virtual display. Like the iPhone with Aa off, leave
+     * scale absent: the host uses the panel to fit a staged window, but does not resize
+     * the original window after failed placement. That resize would restart capture
+     * and could try the placement again, returning and resizing the window each time.
      */
-    fun fittedViewport(width: Double, height: Double, fps: Int): Map<String, Any?> {
+    fun compactViewport(width: Double, height: Double, fps: Int): Map<String, Any?> {
         val longest = maxOf(width, height)
         val compactEdge = maxOf(424.0, longest * 0.5).coerceAtMost(longest)
-        val scale = compactEdge / longest
+        val ratio = compactEdge / longest
         // Preserve the exact longer edge: the Mac rounds the display size up.
-        val panelWidth = if (width == longest) compactEdge else width * scale
-        val panelHeight = if (height == longest) compactEdge else height * scale
-        return viewport(panelWidth, panelHeight, fps, scale)
+        val panelWidth = if (width == longest) compactEdge else width * ratio
+        val panelHeight = if (height == longest) compactEdge else height * ratio
+        return viewport(panelWidth, panelHeight, fps)
     }
 
     fun clientStats(fps: Int, frameAgeMs: Int, rttMs: Int, device: String, frameAgeMaxMs: Int, rttMaxMs: Int) =

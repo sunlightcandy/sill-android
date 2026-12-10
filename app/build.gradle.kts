@@ -45,7 +45,7 @@ android {
         create("diagnostics") {
             initWith(getByName("release"))
             applicationIdSuffix = ".diagnostics"
-            versionNameSuffix = "-fold7.7"
+            versionNameSuffix = "-fold7.8"
             isMinifyEnabled = false
             isShrinkResources = false
             signingConfig = signingConfigs.getByName("debug")

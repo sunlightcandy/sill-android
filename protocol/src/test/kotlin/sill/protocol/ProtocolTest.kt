@@ -77,25 +77,21 @@ class ProtocolTest {
         assertEquals(60L, roundTrip["fps"])
     }
 
-    @Test fun fold7UsesACompactVirtualDisplayWithoutChangingTheMacWindowTarget() {
+    @Test fun fold7KeepsTheCompactDisplayAndOmitsPhysicalWindowScaling() {
         for ((width, height) in listOf(749.0 to 832.0, 832.0 to 749.0, 749.0 to 831.3333)) {
-            val viewport = Payloads.fittedViewport(width, height, 60)
-            val w = viewport["width"] as Double
-            val h = viewport["height"] as Double
-            val scale = viewport["scale"] as Double
-            assertEquals(width, w / scale, 1e-8)
-            assertEquals(height, h / scale, 1e-8)
+            val viewport = Payloads.compactViewport(width, height, 60)
+            val onWire = assertNotNull(Json.parseObject(Json.bytes(viewport)))
+            val w = (onWire["width"] as Number).toDouble()
+            val h = (onWire["height"] as Number).toDouble()
+            assertEquals(width / height, w / h, 1e-8)
             assertEquals(424.0, maxOf(w, h))
-            assertEquals(60, viewport["fps"])
+            assertFalse(onWire.containsKey("scale"))
+            assertEquals(60L, onWire["fps"])
         }
     }
 
-    @Test fun aLargerPanelKeepsEnoughVirtualDisplayAreaForTheWindow() {
-        val viewport = Payloads.fittedViewport(1200.0, 900.0, 60)
-        assertEquals(600.0, viewport["width"])
-        assertEquals(450.0, viewport["height"])
-        assertEquals(0.5, viewport["scale"])
-        assertEquals(Payloads.viewport(380.0, 320.0, 60, 1.0), Payloads.fittedViewport(380.0, 320.0, 60))
+    @Test fun compactViewportPreservesThePanelOnASmallerScreen() {
+        assertEquals(Payloads.viewport(380.0, 320.0, 60), Payloads.compactViewport(380.0, 320.0, 60))
     }
 
     @Test fun windowList() {

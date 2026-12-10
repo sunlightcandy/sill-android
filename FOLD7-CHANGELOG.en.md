@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.9
+
+Keeps the compact virtual display and follows the iPhone's default sizing. If placement fails, the Mac streams the original window at its existing size to avoid a resize and placement retry loop.
+
 ### 0.1.8
 
 Reports a compact logical panel to the Mac so it can reserve a smaller virtual display. The fit still requests the same Mac window size and aspect ratio.
