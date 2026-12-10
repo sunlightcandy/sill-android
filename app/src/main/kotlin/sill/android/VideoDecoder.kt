@@ -23,6 +23,7 @@ import java.nio.ByteBuffer
  */
 internal class VideoDecoder(
     private val diagnostics: VideoDiagnostics,
+    private val onNeedsKeyframe: () -> Unit,
     private val onVideoSize: (width: Int, height: Int) -> Unit,
 ) {
     private class Frame(val data: ByteArray, val keyframe: Boolean)
@@ -74,6 +75,7 @@ internal class VideoDecoder(
                 droppedFrames += queue.size + 1
                 queue.clear()
                 needKeyframe = true
+                onNeedsKeyframe()
                 return
             }
             if (codec == null) return  // kept as lastKeyframe for when the codec exists
@@ -167,6 +169,7 @@ internal class VideoDecoder(
                         c.queueInputBuffer(index, 0, 0, 0, 0)
                         synchronized(lock) { needKeyframe = true }
                         diagnostics.waitForKeyframe("oversized_input")
+                        onNeedsKeyframe()
                         continue
                     }
                     buf.put(f.data)
@@ -180,6 +183,7 @@ internal class VideoDecoder(
                     diagnostics.waitForKeyframe("codec_input_error")
                     Log.w(TAG, "decode: $e")
                     synchronized(lock) { needKeyframe = true }
+                    onNeedsKeyframe()
                 }
             }
         }, "sill-decoder-in").apply { isDaemon = true }.start()

@@ -68,7 +68,9 @@ class MainActivity : Activity() {
     // Stream screen.
     private var streamView: StreamView? = null
     private val diagnostics = VideoDiagnostics()
-    private val decoder = VideoDecoder(diagnostics) { w, h -> main.post { streamView?.setVideoSize(w, h) } }
+    private val decoder = VideoDecoder(diagnostics, {
+        if (session?.requestKeyframe() == true) diagnostics.event("keyframe_request reason=decoder")
+    }) { w, h -> main.post { streamView?.setVideoSize(w, h) } }
 
     // The session and what it has said.
     @Volatile private var session: Session? = null
@@ -83,6 +85,9 @@ class MainActivity : Activity() {
     private data class Connection(val target: Target, val name: String, val mac: PairedMac?)
 
     private var reconnectAttempt = 0
+    private var latencyRecoveries = 0
+    private var recoverySource: Source? = null
+    private var recoveryHostLaunchID: String? = null
     private var reconnectRunnable: Runnable? = null
     private var userEnded = false
     private var resumeOnStart = false
@@ -570,6 +575,11 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- The session
 
     private fun startSession(c: Connection) {
+        if (reconnectAttempt == 0) {
+            latencyRecoveries = 0
+            recoverySource = null
+            recoveryHostLaunchID = null
+        }
         cancelReconnect()
         if (waitingFor?.mac?.macID != c.mac?.macID || c.mac == null) waitingFor = null
         busy = true
@@ -577,7 +587,8 @@ class MainActivity : Activity() {
         current = c
         setStatus(if (reconnectAttempt > 0) "Reconnecting to ${c.name}…" else "Connecting to ${c.name}…")
         lateinit var s: Session
-        s = Session(c.target, store.identity, store.deviceName, BuildInfo.VERSION, BuildInfo.BUILD, listenerFor { s })
+        s = Session(c.target, store.identity, store.deviceName, BuildInfo.VERSION, BuildInfo.BUILD,
+            listenerFor { s }, initialSource = recoverySource, initialHostLaunchID = recoveryHostLaunchID)
         work.execute {
             try {
                 s.connect()
@@ -587,6 +598,8 @@ class MainActivity : Activity() {
                     if (stopped) { s.close(); resumeOnStart = true; return@post }
                     session = s
                     diagnostics.startSession()
+                    recoverySource = null
+                    recoveryHostLaunchID = null
                     reconnectAttempt = 0
                     c.mac?.let { m -> if (m.lastHost != c.target.host || m.lastPort != c.target.port) { m.lastHost = c.target.host; m.lastPort = c.target.port; store.save(m) } }
                     showStream()
@@ -622,7 +635,12 @@ class MainActivity : Activity() {
         val (w, h) = streamView?.panelSizeDp() ?: (800.0 to 450.0)
         @Suppress("DEPRECATION")
         val rate = (if (Build.VERSION.SDK_INT >= 30) display?.refreshRate else windowManager.defaultDisplay.refreshRate) ?: 60f
-        val fps = when { rate >= 110 -> 120; rate >= 85 -> 90; else -> 60 }
+        val nativeFps = when { rate >= 110 -> 120; rate >= 85 -> 90; else -> 60 }
+        val fps = when (latencyRecoveries) {
+            0 -> nativeFps
+            1 -> minOf(nativeFps, 60)
+            else -> minOf(nativeFps, 30)
+        }
         diagnostics.event("viewport width_dp=${w.toInt()} height_dp=${h.toInt()} requested_fps=$fps")
         return Payloads.viewport(w, h, fps)
     }
@@ -630,10 +648,15 @@ class MainActivity : Activity() {
     /** A session's events; its end counts only while it is still the current session. */
     private fun listenerFor(self: () -> Session) = object : SessionListener {
         override fun onWindowList(list: WindowList) { main.post { windowList = list; refusedOnce = null } }
-        override fun onParameterSets(sets: ParameterSets) = decoder.onParameterSets(sets)
+        override fun onParameterSets(sets: ParameterSets) {
+            if (session === self()) decoder.onParameterSets(sets)
+        }
+        override fun onReceivedFrame(keyframe: Boolean) = diagnostics.received(keyframe)
         override fun onFrame(payload: ByteArray, keyframe: Boolean, hostTimestamp: Double) {
-            diagnostics.received(keyframe)
-            decoder.onFrame(payload, keyframe)
+            if (session === self()) decoder.onFrame(payload, keyframe)
+        }
+        override fun onVideoInboxOverflow(dropped: Int) {
+            diagnostics.event("video_handoff_overflow dropped=$dropped")
         }
         override fun onVideoStats(rttMs: Int, rttMaxMs: Int) = diagnostics.sample(rttMs, rttMaxMs)
         override fun onThumbnail(windowID: Long, jpeg: ByteArray) { thumbnails[windowID] = jpeg }
@@ -649,7 +672,22 @@ class MainActivity : Activity() {
         session = null
         if (userEnded) return
         diagnostics.event("session_ended error=${error?.javaClass?.simpleName ?: "none"}")
+        val previousSource = windowList?.active
+        val previousLaunchID = windowList?.launchID
         showConnect()
+        if (error is Session.BackloggedVideo) {
+            diagnostics.event("latency_reconnect lag_ms=${error.lagMs} previous_attempts=$latencyRecoveries")
+            if (c != null && latencyRecoveries < 2) {
+                latencyRecoveries++
+                recoverySource = previousSource
+                recoveryHostLaunchID = previousLaunchID
+                reconnectAttempt = 1
+                scheduleReconnect()
+            } else {
+                setStatus("Video kept falling behind. Tap your Mac to reconnect.")
+            }
+            return
+        }
         val name = c?.name ?: "The Mac"
         if (error is Session.Refused && c?.mac != null) {
             // The Mac no longer takes this phone's key. Dial once more (never a storm: the Mac
