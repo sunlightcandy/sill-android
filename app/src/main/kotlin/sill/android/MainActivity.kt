@@ -67,7 +67,8 @@ class MainActivity : Activity() {
 
     // Stream screen.
     private var streamView: StreamView? = null
-    private val decoder = VideoDecoder { w, h -> main.post { streamView?.setVideoSize(w, h) } }
+    private val diagnostics = VideoDiagnostics()
+    private val decoder = VideoDecoder(diagnostics) { w, h -> main.post { streamView?.setVideoSize(w, h) } }
 
     // The session and what it has said.
     @Volatile private var session: Session? = null
@@ -180,7 +181,7 @@ class MainActivity : Activity() {
         }
 
         val title = TextView(this)
-        title.text = "Sill"
+        title.text = "Sill Diagnostics"
         title.setTextColor(Color.WHITE)
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
         title.typeface = Typeface.DEFAULT_BOLD
@@ -206,6 +207,7 @@ class MainActivity : Activity() {
         col.addView(textButton("Connect by address…") { askAddress() }, lp(top = 20))
         col.addView(textButton("Look again") { discovery.restart() }, lp(top = 4))
         col.addView(textButton("Paired Macs…") { managePaired() }, lp(top = 4))
+        col.addView(textButton("导出诊断日志") { exportDiagnostics() }, lp(top = 4))
 
         val help = TextView(this)
         help.text = "Tap your Mac to connect. The first time, the Mac shows a 12-digit code: type it here. " +
@@ -584,6 +586,7 @@ class MainActivity : Activity() {
                     if (current != c) { s.close(); return@post }
                     if (stopped) { s.close(); resumeOnStart = true; return@post }
                     session = s
+                    diagnostics.startSession()
                     reconnectAttempt = 0
                     c.mac?.let { m -> if (m.lastHost != c.target.host || m.lastPort != c.target.port) { m.lastHost = c.target.host; m.lastPort = c.target.port; store.save(m) } }
                     showStream()
@@ -620,6 +623,7 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         val rate = (if (Build.VERSION.SDK_INT >= 30) display?.refreshRate else windowManager.defaultDisplay.refreshRate) ?: 60f
         val fps = when { rate >= 110 -> 120; rate >= 85 -> 90; else -> 60 }
+        diagnostics.event("viewport width_dp=${w.toInt()} height_dp=${h.toInt()} requested_fps=$fps")
         return Payloads.viewport(w, h, fps)
     }
 
@@ -627,7 +631,11 @@ class MainActivity : Activity() {
     private fun listenerFor(self: () -> Session) = object : SessionListener {
         override fun onWindowList(list: WindowList) { main.post { windowList = list; refusedOnce = null } }
         override fun onParameterSets(sets: ParameterSets) = decoder.onParameterSets(sets)
-        override fun onFrame(payload: ByteArray, keyframe: Boolean, hostTimestamp: Double) = decoder.onFrame(payload, keyframe)
+        override fun onFrame(payload: ByteArray, keyframe: Boolean, hostTimestamp: Double) {
+            diagnostics.received(keyframe)
+            decoder.onFrame(payload, keyframe)
+        }
+        override fun onVideoStats(rttMs: Int, rttMaxMs: Int) = diagnostics.sample(rttMs, rttMaxMs)
         override fun onThumbnail(windowID: Long, jpeg: ByteArray) { thumbnails[windowID] = jpeg }
         override fun onAppIcon(bundleID: String, png: ByteArray) { icons[bundleID] = png }
         override fun onAppList(apps: List<AppInfo>) { this@MainActivity.apps = apps }
@@ -640,6 +648,7 @@ class MainActivity : Activity() {
         val c = current
         session = null
         if (userEnded) return
+        diagnostics.event("session_ended error=${error?.javaClass?.simpleName ?: "none"}")
         showConnect()
         val name = c?.name ?: "The Mac"
         if (error is Session.Refused && c?.mac != null) {
@@ -728,6 +737,32 @@ class MainActivity : Activity() {
         if (quiet) setStatus(null)
     }
 
+    @Suppress("DEPRECATION")
+    private fun exportDiagnostics() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "sill-video-diagnostics.txt")
+        }
+        startActivityForResult(intent, 42)
+    }
+
+    @Deprecated("Uses the system document picker without AndroidX")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 42 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val report = diagnostics.snapshot()
+        work.execute {
+            val saved = runCatching {
+                checkNotNull(contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(report) }
+            }.isSuccess
+            main.post {
+                android.widget.Toast.makeText(this, if (saved) "诊断日志已保存" else "无法保存诊断日志", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun confirmDisconnect() {
         AlertDialog.Builder(this)
             .setTitle("Disconnect from ${current?.name ?: "the Mac"}?")
@@ -768,6 +803,8 @@ class MainActivity : Activity() {
     private fun showConnect() {
         val sv = streamView ?: return
         streamView = null
+        diagnostics.sample()
+        diagnostics.event("stream_closed")
         decoder.shutdown()
         thumbnails.clear()
         windowList = null

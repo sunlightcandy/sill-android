@@ -21,7 +21,10 @@ import java.nio.ByteBuffer
  * decoder waits for the next keyframe (the Mac sends one on connect, at a switch, and every 4 s).
  * The last keyframe is kept, so a decoder made later (the Surface came late) starts from it.
  */
-class VideoDecoder(private val onVideoSize: (width: Int, height: Int) -> Unit) {
+internal class VideoDecoder(
+    private val diagnostics: VideoDiagnostics,
+    private val onVideoSize: (width: Int, height: Int) -> Unit,
+) {
     private class Frame(val data: ByteArray, val keyframe: Boolean)
 
     private val lock = Object()
@@ -41,12 +44,14 @@ class VideoDecoder(private val onVideoSize: (width: Int, height: Int) -> Unit) {
     fun setSurface(s: Surface?) = synchronized(lock) {
         if (s === surface) return
         surface = s
+        diagnostics.event("surface present=${s != null}")
         release()
         if (s != null) configure()
     }
 
     fun onParameterSets(new: ParameterSets) = synchronized(lock) {
         if (new.sameAs(sets)) return
+        diagnostics.event("codec_parameters_changed")
         sets = new
         lastKeyframe = null
         size = new.sps()?.let { Hevc.spsSize(it) }
@@ -65,6 +70,7 @@ class VideoDecoder(private val onVideoSize: (width: Int, height: Int) -> Unit) {
                 lastKeyframe = f
                 queue.clear()          // a keyframe makes everything before it moot
             } else if (queue.size >= MAX_QUEUED) {
+                diagnostics.overflow(queue.size)
                 droppedFrames += queue.size + 1
                 queue.clear()
                 needKeyframe = true
@@ -72,6 +78,7 @@ class VideoDecoder(private val onVideoSize: (width: Int, height: Int) -> Unit) {
             }
             if (codec == null) return  // kept as lastKeyframe for when the codec exists
             queue.addLast(f)
+            diagnostics.queued(queue.size)
             lock.notifyAll()
         }
     }
@@ -107,10 +114,13 @@ class VideoDecoder(private val onVideoSize: (width: Int, height: Int) -> Unit) {
                 queue.clear()
                 lastKeyframe?.let { queue.addLast(it) }
                 generation++
+                diagnostics.event("codec_started name=$name width=$w height=$h")
+                diagnostics.waitForKeyframe("codec_start")
                 startThreads(c, generation)
                 Log.i(TAG, "decoder $name for ${w}x$h")
                 return
             } catch (e: Exception) {
+                diagnostics.event("codec_config_error name=$name type=${e.javaClass.simpleName}")
                 Log.w(TAG, "decoder $name refused ${w}x$h: $e")
             }
         }
@@ -140,7 +150,10 @@ class VideoDecoder(private val onVideoSize: (width: Int, height: Int) -> Unit) {
                     if (generation != gen || codec == null) null else queue.removeFirst()
                 } ?: break
                 synchronized(lock) {
-                    if (needKeyframe && !f.keyframe) return@synchronized null
+                    if (needKeyframe && !f.keyframe) {
+                        diagnostics.skipWhileWaiting()
+                        return@synchronized null
+                    }
                     needKeyframe = false
                     Unit
                 } ?: continue
@@ -153,13 +166,18 @@ class VideoDecoder(private val onVideoSize: (width: Int, height: Int) -> Unit) {
                     if (f.data.size > buf.capacity()) {
                         c.queueInputBuffer(index, 0, 0, 0, 0)
                         synchronized(lock) { needKeyframe = true }
+                        diagnostics.waitForKeyframe("oversized_input")
                         continue
                     }
                     buf.put(f.data)
                     c.queueInputBuffer(index, 0, f.data.size, System.nanoTime() / 1000,
                         if (f.keyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                    diagnostics.submitted()
+                    if (f.keyframe) diagnostics.submittedKeyframe()
                 } catch (e: Exception) {
                     if (!alive(gen)) break
+                    diagnostics.event("codec_input_error type=${e.javaClass.simpleName}")
+                    diagnostics.waitForKeyframe("codec_input_error")
                     Log.w(TAG, "decode: $e")
                     synchronized(lock) { needKeyframe = true }
                 }
@@ -173,7 +191,11 @@ class VideoDecoder(private val onVideoSize: (width: Int, height: Int) -> Unit) {
                 try {
                     val i = c.dequeueOutputBuffer(info, 10_000)
                     when {
-                        i >= 0 -> c.releaseOutputBuffer(i, true)
+                        i >= 0 -> {
+                            val pts = info.presentationTimeUs
+                            c.releaseOutputBuffer(i, true)
+                            diagnostics.output(pts)
+                        }
                         i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             val f = c.outputFormat
                             val cw = cropWidth(f); val ch = cropHeight(f)
@@ -199,6 +221,7 @@ class VideoDecoder(private val onVideoSize: (width: Int, height: Int) -> Unit) {
     /** Called with [lock] held. The threads see the generation change and stop before release. */
     private fun release() {
         val c = codec ?: return
+        diagnostics.event("codec_released")
         codec = null
         generation++
         queue.clear()

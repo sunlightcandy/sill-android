@@ -33,6 +33,8 @@ interface SessionListener {
     fun onAppIcon(bundleID: String, png: ByteArray) {}
     fun onAppList(apps: List<AppInfo>) {}
     fun onHostSettings(state: Map<String, Any?>) {}
+    /** Once a second, on the session timer thread. */
+    fun onVideoStats(rttMs: Int, rttMaxMs: Int) {}
     /** Once, at the end. [goodbye] when the Mac said why; [error] for anything else. */
     fun onEnded(goodbye: Goodbye?, error: Throwable?) {}
 }
@@ -244,6 +246,7 @@ class Session(
             frameAges.clear(); rtts.clear()
         }
         lastFps = fps
+        listener.onVideoStats(rtt, rttMax)
         sendJson(Kind.CLIENT_STATS, Payloads.clientStats(fps, age, rtt, deviceName, ageMax, rttMax))
     }
 
