@@ -27,6 +27,8 @@ data class Target(
 interface SessionListener {
     fun onConnected(session: Session) {}
     fun onWindowList(list: WindowList) {}
+    /** Sent from the caller, reader or timer thread according to the request's origin. */
+    fun onSourceRequested(source: Source, automatic: Boolean) {}
     fun onParameterSets(sets: ParameterSets) {}
     fun onFrame(payload: ByteArray, keyframe: Boolean, hostTimestamp: Double) {}
     fun onThumbnail(windowID: Long, jpeg: ByteArray) {}
@@ -93,14 +95,12 @@ class Session(
     private var framesThisSecond = 0
     private val frameAges = ArrayList<Int>()
     private val rtts = ArrayList<Int>()
-    private var worstRtt = 0
+    @Volatile private var worstRtt = 0
     @Volatile var lastFps = 0
         private set
 
-    // The Desktop when nothing streams (StreamClient's rule): at once, or 2 s after a watched window
-    // closed unless the person picked something meanwhile; at most every 10 s.
-    @Volatile private var lastAutoDesktop = 0L
-    @Volatile private var lastPick = 0L
+    private val desktopFallback = DesktopFallback()
+    private val sourceLock = Any()
     @Volatile var autoDesktop = true
 
     /** Dials and handshakes; blocks. Throws on failure (Tls.PinRefused among them). */
@@ -151,9 +151,14 @@ class Session(
 
     fun sendJson(kind: Int, value: Any?) = send(kind, Json.bytes(value))
 
-    fun select(source: Source) {
-        if (source != Source.None) lastPick = System.currentTimeMillis()
+    fun select(source: Source) = synchronized(sourceLock) {
+        if (ended.get() || !desktopFallback.pick(source, windowList?.active, sourceClockMs())) return@synchronized
+        requestSource(source, automatic = false)
+    }
+
+    private fun requestSource(source: Source, automatic: Boolean) {
         sendJson(Kind.SELECT_SOURCE, source.toJson())
+        listener.onSourceRequested(source, automatic)
     }
 
     fun input(event: Map<String, Any?>) = sendJson(Kind.INPUT, event)
@@ -182,8 +187,9 @@ class Session(
         sendJson(Kind.VIEWPORT, v)
     }
 
-    fun launchApp(bundleID: String) {
-        lastPick = System.currentTimeMillis()
+    fun launchApp(bundleID: String) = synchronized(sourceLock) {
+        if (ended.get()) return@synchronized
+        desktopFallback.launch(sourceClockMs())
         sendJson(Kind.LAUNCH_APP, Payloads.launchApp(bundleID))
     }
 
@@ -247,29 +253,26 @@ class Session(
     }
 
     private fun onWindowList(list: WindowList) {
-        val previous = windowList
-        windowList = list
-        listener.onWindowList(list)
-        if (previous == null && initialHostLaunchID != null && initialHostLaunchID == list.launchID
-            && initialSource is Source.Window && list.windows.any { it.id == initialSource.id }) {
-            select(initialSource)
-            return
+        synchronized(sourceLock) {
+            val first = windowList == null
+            windowList = list
+            desktopFallback.observe(list, sourceClockMs())
+            if (first && initialHostLaunchID != null && initialHostLaunchID == list.launchID
+                && initialSource is Source.Window && list.windows.any { it.id == initialSource.id }) {
+                select(initialSource)
+            } else {
+                considerDesktop()
+            }
         }
-        if (!autoDesktop || list.active != Source.None) return
-        val now = System.currentTimeMillis()
-        if (now - lastAutoDesktop < 10_000) return
-        if (previous?.active is Source.Window) {
-            // A watched window closed: give the person 2 s to pick something else.
-            val pickBefore = lastPick
-            if (!ended.get()) try { timers.schedule({
-                if (windowList?.active == Source.None && lastPick == pickBefore && !ended.get()) {
-                    lastAutoDesktop = System.currentTimeMillis()
-                    sendJson(Kind.SELECT_SOURCE, Source.Desktop.toJson())
-                }
-            }, 2, TimeUnit.SECONDS) } catch (_: java.util.concurrent.RejectedExecutionException) {}
-        } else {
-            lastAutoDesktop = now
-            sendJson(Kind.SELECT_SOURCE, Source.Desktop.toJson())
+        listener.onWindowList(list)
+    }
+
+    private fun sourceClockMs() = System.nanoTime() / 1_000_000
+
+    private fun considerDesktop() = synchronized(sourceLock) {
+        val list = windowList ?: return@synchronized
+        if (!ended.get() && autoDesktop && desktopFallback.desktopDue(list, sourceClockMs(), worstRtt)) {
+            requestSource(Source.Desktop, automatic = true)
         }
     }
 
@@ -289,6 +292,7 @@ class Session(
                 videoTail.refreshIfDue(now, ::requestKeyframe)
             }
         }
+        considerDesktop()
         val b = ByteBuffer.allocate(8).putDouble(System.nanoTime() / 1e9).array()
         send(Kind.PING, b)
     }

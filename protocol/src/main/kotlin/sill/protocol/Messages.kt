@@ -139,12 +139,10 @@ object Payloads {
         height: Double,
         fps: Int,
         scale: Double? = null,
-        keepWindowOnDisplay: Boolean? = null,
     ): Map<String, Any?> {
         val m = linkedMapOf<String, Any?>("width" to width, "height" to height)
         if (scale != null) m["scale"] = scale
         m["fps"] = fps
-        if (keepWindowOnDisplay != null) m["keepWindowOnDisplay"] = keepWindowOnDisplay
         return m
     }
 

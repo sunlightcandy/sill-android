@@ -4,9 +4,13 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.7
+
+Keeps the existing Mac virtual-display behavior. Avoids automatic Desktop requests while a window pick is in flight or the watched window is still listed. Waits for the panel to settle before sending resize updates.
+
 ### 0.1.6
 
-Fits the selected Mac window to the phone automatically. The Fit button confirms the request, and Mute beside Draw silences stream audio on the phone. Mac build 4 keeps Fold7 picks on their current display.
+Fits the selected Mac window to the phone automatically. The Fit button confirms the request, and Mute beside Draw silences stream audio on the phone.
 
 ### 0.1.5
 

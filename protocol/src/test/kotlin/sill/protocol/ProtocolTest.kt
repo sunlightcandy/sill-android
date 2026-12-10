@@ -68,15 +68,13 @@ class ProtocolTest {
         assertEquals("""{"text":{"_0":"\b"}}""", Json.write(Input.text("\u0008")))
     }
 
-    @Test fun viewportCanRequestFitOnTheCurrentDisplay() {
-        val legacy = Payloads.viewport(749.0, 832.0, 60)
-        assertFalse(legacy.containsKey("keepWindowOnDisplay"))
-        val fit = Payloads.viewport(749.0, 832.0, 60, scale = 1.0, keepWindowOnDisplay = true)
+    @Test fun viewportCanRequestAutomaticFit() {
+        val fit = Payloads.viewport(749.0, 832.0, 60, scale = 1.0)
         val roundTrip = assertNotNull(Json.parseObject(Json.bytes(fit)))
         assertEquals(749.0, (roundTrip["width"] as Number).toDouble())
         assertEquals(832.0, (roundTrip["height"] as Number).toDouble())
         assertEquals(1.0, (roundTrip["scale"] as Number).toDouble())
-        assertEquals(true, roundTrip["keepWindowOnDisplay"])
+        assertEquals(60L, roundTrip["fps"])
     }
 
     @Test fun windowList() {

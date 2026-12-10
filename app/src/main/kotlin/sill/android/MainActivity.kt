@@ -68,6 +68,7 @@ class MainActivity : Activity() {
 
     // Stream screen.
     private var streamView: StreamView? = null
+    private var viewportUpdate: Runnable? = null
     private val diagnostics = VideoDiagnostics()
     private val decoder = VideoDecoder(
         diagnostics,
@@ -643,7 +644,7 @@ class MainActivity : Activity() {
         // room for format changes and Wi-Fi bursts, so request 60 fps on a fresh session.
         val fps = if (latencyRecoveries == 0) 60 else 30
         diagnostics.record { event("viewport width_dp=${w.toInt()} height_dp=${h.toInt()} requested_fps=$fps") }
-        return Payloads.viewport(w, h, fps, scale = 1.0, keepWindowOnDisplay = true)
+        return Payloads.viewport(w, h, fps, scale = 1.0)
     }
 
     /** A session's events; its end counts only while it is still the current session. */
@@ -654,6 +655,9 @@ class MainActivity : Activity() {
         }
         override fun onAudio(message: StreamAudio, timestamp: Double) {
             if (session === self()) audio.offer(message, timestamp)
+        }
+        override fun onSourceRequested(source: Source, automatic: Boolean) {
+            if (session === self()) diagnostics.record { event("source_requested source=$source automatic=$automatic") }
         }
         override fun onReceivedFrame(keyframe: Boolean) = diagnostics.record { received(keyframe) }
         override fun onFrame(payload: ByteArray, keyframe: Boolean, hostTimestamp: Double) {
@@ -863,9 +867,12 @@ class MainActivity : Activity() {
         })
         var lastSize = 0 to 0
         sv.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            // A turn or a window resize: the Mac gets the new panel size.
+            // Like the iPhone, wait for a fold or rotation to settle before resizing the Mac.
             val size = v.width to v.height
-            if (size != lastSize && v.width > 0) { lastSize = size; session?.viewport(viewport()) }
+            if (size != lastSize && v.width > 0 && v.height > 0) {
+                lastSize = size
+                scheduleViewport(sv)
+            }
         }
         streamView = sv
         setContentView(sv)
@@ -875,6 +882,22 @@ class MainActivity : Activity() {
             it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         sv.focusKeys()
+    }
+
+    private fun cancelViewportUpdate() {
+        viewportUpdate?.let { main.removeCallbacks(it) }
+        viewportUpdate = null
+    }
+
+    private fun scheduleViewport(view: StreamView) {
+        cancelViewportUpdate()
+        val s = session ?: return
+        val send = Runnable {
+            viewportUpdate = null
+            if (session === s && streamView === view) s.viewport(viewport())
+        }
+        viewportUpdate = send
+        main.postDelayed(send, 250)
     }
 
     private fun fitCurrentPanel() {
@@ -887,12 +910,14 @@ class MainActivity : Activity() {
         // Zoom can request a layout without changing the panel's bounds. Send the known size
         // directly so the button does not depend on a layout callback to reach the Mac.
         if (view.width <= 0 || view.height <= 0) return
+        cancelViewportUpdate()
         diagnostics.record { event("manual_fit_requested") }
         s.viewport(viewport(), force = true)
         android.widget.Toast.makeText(this, R.string.fit_mac_panel_requested, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun showConnect() {
+        cancelViewportUpdate()
         val sv = streamView ?: return
         streamView = null
         diagnostics.record { sample() }
@@ -917,7 +942,10 @@ class MainActivity : Activity() {
             val label = if (w.title.isBlank()) w.appName else "${w.appName} — ${w.title}"
             items.add(Triple(label, w.bundleID) {
                 val view = streamView
-                if (view != null && view.width > 0 && view.height > 0) s.viewport(viewport())
+                if (view != null && view.width > 0 && view.height > 0) {
+                    cancelViewportUpdate()
+                    s.viewport(viewport())
+                }
                 s.select(Source.Window(w.id))
             })
         }
