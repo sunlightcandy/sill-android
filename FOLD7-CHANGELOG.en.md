@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.10
+
+Restores reporting the phone's actual panel dimensions so a staged window fits the Fold7's screen. If staging fails, the host captures the real window at its existing size.
+
 ### 0.1.9
 
 Keeps the compact virtual display and follows the iPhone's default sizing. If placement fails, the Mac streams the original window at its existing size to avoid a resize and placement retry loop.
