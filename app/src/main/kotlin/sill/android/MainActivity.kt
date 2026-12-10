@@ -640,9 +640,17 @@ class MainActivity : Activity() {
 
     private fun viewport(): Map<String, Any?> {
         val (w, h) = streamView?.panelSizeDp() ?: (800.0 to 450.0)
-        // The Fold's panel can run at 120 Hz. The live HEVC path must also have
-        // room for format changes and Wi-Fi bursts, so request 60 fps on a fresh session.
-        val fps = if (latencyRecoveries == 0) 60 else 30
+        val rate = display?.refreshRate ?: 60f
+        val nativeFps = when {
+            rate >= 110 -> 120
+            rate >= 85 -> 90
+            else -> 60
+        }
+        val fps = when (latencyRecoveries) {
+            0 -> nativeFps
+            1 -> minOf(nativeFps, 60)
+            else -> minOf(nativeFps, 30)
+        }
         diagnostics.record { event("viewport width_dp=$w height_dp=$h requested_fps=$fps") }
         // The stage fits the actual panel. Leaving scale unset keeps fallback capture
         // from resizing the real window and triggering another placement attempt.

@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.11
+
+Restores the original frame-rate request based on the phone's current screen mode to compare virtual display behavior. Keeps the video queue, decoder and window sizing from 0.1.10.
+
 ### 0.1.10
 
 Restores reporting the phone's actual panel dimensions so a staged window fits the Fold7's screen. If staging fails, the host captures the real window at its existing size.
