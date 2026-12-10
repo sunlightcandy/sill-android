@@ -1,0 +1,29 @@
+# Fold7 changelog
+
+English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
+
+## Android test builds
+
+### 0.1.5
+
+Keeps HEVC keyframes and reference frames through short bursts and writes video directly into decoder input buffers. Requests 60 fps by default and 30 fps after a reconnect caused by sustained backlog. Fit stops scroll momentum and resends the current panel size. [View commit](https://github.com/sunlightcandy/sill-android/commit/0e36cd2f37559d48c7f170dfbdcc5fa6b832a0cf)
+
+### 0.1.4
+
+Plays AAC-ELD audio from the Mac. Adds Fit to the stream toolbar to request resizing the Mac window to the current panel. [View commit](https://github.com/sunlightcandy/sill-android/commit/14c5cfc0f2b0948236a810a327a3765d81878f32)
+
+### 0.1.3
+
+Requests a keyframe after frame loss and retries when it times out. Requests one full picture after a burst goes quiet to help recover a stale view. [View commit](https://github.com/sunlightcandy/sill-android/commit/a04c5c166104c6e0aa737cb27c5f129eb19be386)
+
+### 0.1.2
+
+Makes the Fold7 build ready for daily use while retaining low-latency receiving and automatic reconnect. Video diagnostics start off and can be enabled and exported from settings. [View commit](https://github.com/sunlightcandy/sill-android/commit/1235420fb5af0214ed085d6a61f3fc7705200032)
+
+### 0.1.1
+
+Separates video receiving from decoding. Reconnects and lowers the requested frame rate when video builds up. [View commit](https://github.com/sunlightcandy/sill-android/commit/453be58c8c2f731003b41b9b9ae27d9e4c10e29a)
+
+### 0.1.0
+
+Adds diagnostics for received frames, decoder output, queue overflow, and keyframe waits. [View commit](https://github.com/sunlightcandy/sill-android/commit/5b292d747df0b0aee29e2526f609051aaf584002)

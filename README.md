@@ -1,5 +1,7 @@
 # Sill for Android (unofficial)
 
+Fold7 changes · [English](FOLD7-CHANGELOG.en.md) · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
+
 An Android client for [Sill](https://getsill.app), the free, open-source app that streams your
 Mac's windows to a phone. Install Sill on the Mac as usual, install this app on an Android phone,
 and the phone finds the Mac, pairs with a code, and shows and controls its windows.

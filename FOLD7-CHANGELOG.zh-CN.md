@@ -1,0 +1,29 @@
+# Fold7 版本记录
+
+简体中文 · [English](FOLD7-CHANGELOG.en.md)
+
+## Android 测试版
+
+### 0.1.5
+
+保留短时突发中的 HEVC 关键帧和参考帧，把视频直接写入解码缓冲区。默认请求 60 fps，持续积压重连后改为 30 fps。点击「适配」会结束惯性滚动并重发当前尺寸。 [查看对应提交](https://github.com/sunlightcandy/sill-android/commit/0e36cd2f37559d48c7f170dfbdcc5fa6b832a0cf)
+
+### 0.1.4
+
+支持接收并播放 Mac 的 AAC‑ELD 音频。顶栏增加「适配」，按当前屏幕尺寸请求调整 Mac 窗口。 [查看对应提交](https://github.com/sunlightcandy/sill-android/commit/14c5cfc0f2b0948236a810a327a3765d81878f32)
+
+### 0.1.3
+
+丢帧后主动请求关键帧，等待超时会重试。画面短暂变化后静止时请求一次完整画面，帮助恢复停在旧画面的问题。 [查看对应提交](https://github.com/sunlightcandy/sill-android/commit/a04c5c166104c6e0aa737cb27c5f129eb19be386)
+
+### 0.1.2
+
+发布可日常使用的 Fold7 构建，保留低延迟接收和自动重连。视频诊断默认关闭，可从设置手动开启并导出。 [查看对应提交](https://github.com/sunlightcandy/sill-android/commit/1235420fb5af0214ed085d6a61f3fc7705200032)
+
+### 0.1.1
+
+视频接收与解码分开处理。持续积压时自动重连，并降低请求帧率。 [查看对应提交](https://github.com/sunlightcandy/sill-android/commit/453be58c8c2f731003b41b9b9ae27d9e4c10e29a)
+
+### 0.1.0
+
+加入收帧、解码输出、队列溢出和等待关键帧的诊断。 [查看对应提交](https://github.com/sunlightcandy/sill-android/commit/5b292d747df0b0aee29e2526f609051aaf584002)
