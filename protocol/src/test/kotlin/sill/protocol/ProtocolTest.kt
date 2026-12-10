@@ -77,6 +77,27 @@ class ProtocolTest {
         assertEquals(60L, roundTrip["fps"])
     }
 
+    @Test fun fold7UsesACompactVirtualDisplayWithoutChangingTheMacWindowTarget() {
+        for ((width, height) in listOf(749.0 to 832.0, 832.0 to 749.0, 749.0 to 831.3333)) {
+            val viewport = Payloads.fittedViewport(width, height, 60)
+            val w = viewport["width"] as Double
+            val h = viewport["height"] as Double
+            val scale = viewport["scale"] as Double
+            assertEquals(width, w / scale, 1e-8)
+            assertEquals(height, h / scale, 1e-8)
+            assertEquals(424.0, maxOf(w, h))
+            assertEquals(60, viewport["fps"])
+        }
+    }
+
+    @Test fun aLargerPanelKeepsEnoughVirtualDisplayAreaForTheWindow() {
+        val viewport = Payloads.fittedViewport(1200.0, 900.0, 60)
+        assertEquals(600.0, viewport["width"])
+        assertEquals(450.0, viewport["height"])
+        assertEquals(0.5, viewport["scale"])
+        assertEquals(Payloads.viewport(380.0, 320.0, 60, 1.0), Payloads.fittedViewport(380.0, 320.0, 60))
+    }
+
     @Test fun windowList() {
         val wl = WindowList.parse("""{"macName":"Mac","windows":[{"id":7,"title":"T","appName":"A","bundleID":"b","width":10,"height":20}],"active":{"window":{"_0":7}},"hostVersion":"0.5.1","gestures":1}""".toByteArray())
         assertNotNull(wl)

@@ -146,6 +146,22 @@ object Payloads {
         return m
     }
 
+    /**
+     * The Mac derives its window size from panel / scale, but reserves a virtual display
+     * for the largest layout the panel could need at 0.5×. Report a compact phone-sized
+     * panel and scale both axes together so the requested window dimensions stay the same.
+     * A scale of at least 0.5 keeps larger windows within the reserved panel envelope.
+     */
+    fun fittedViewport(width: Double, height: Double, fps: Int): Map<String, Any?> {
+        val longest = maxOf(width, height)
+        val compactEdge = maxOf(424.0, longest * 0.5).coerceAtMost(longest)
+        val scale = compactEdge / longest
+        // Preserve the exact longer edge: the Mac rounds the display size up.
+        val panelWidth = if (width == longest) compactEdge else width * scale
+        val panelHeight = if (height == longest) compactEdge else height * scale
+        return viewport(panelWidth, panelHeight, fps, scale)
+    }
+
     fun clientStats(fps: Int, frameAgeMs: Int, rttMs: Int, device: String, frameAgeMaxMs: Int, rttMaxMs: Int) =
         linkedMapOf<String, Any?>("fps" to fps, "frameAgeMs" to frameAgeMs, "rttMs" to rttMs, "device" to device,
             "frameAgeMaxMs" to frameAgeMaxMs, "rttMaxMs" to rttMaxMs)

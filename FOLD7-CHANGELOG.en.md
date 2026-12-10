@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.8
+
+Reports a compact logical panel to the Mac so it can reserve a smaller virtual display. The fit still requests the same Mac window size and aspect ratio.
+
 ### 0.1.7
 
 Keeps the existing Mac virtual-display behavior. Avoids automatic Desktop requests while a window pick is in flight or the watched window is still listed. Waits for the panel to settle before sending resize updates.
