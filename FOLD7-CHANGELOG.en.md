@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.14
+
+Restore the 0.1.11 window selection, rotation and Fit behavior. Keep the Remote reconnect frame rate fix from 0.1.12.
+
 ### 0.1.13
 
 Restore rotation and manual Fit even when the actual window size differs. Suppress automatic repeats of a failed size only after the host reports a failed move and real capture. Keep Remote frame rate recovery.

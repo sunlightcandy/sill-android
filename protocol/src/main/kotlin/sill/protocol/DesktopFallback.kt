@@ -8,7 +8,6 @@ package sill.protocol
 internal class DesktopFallback {
     private var watchedWindow: Long? = null
     private var pendingPick: Source? = null
-    val awaitingPick get() = pendingPick != null
     private var pickedAtMs = 0L
     private var launchedAtMs: Long? = null
     private var missingSinceMs: Long? = null

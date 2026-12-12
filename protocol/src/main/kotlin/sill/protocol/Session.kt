@@ -76,8 +76,7 @@ class Session(
     @Volatile private var lastReceived = System.nanoTime()
     @Volatile private var goodbye: Goodbye? = null
     @Volatile private var connectedAt = 0L
-    private val panel = Fold7Viewport()
-    private var started = false
+    private var lastViewport: Map<String, Any?>? = null
     private val receiveLag = ReceiveLag()
     private val videoTail = VideoTailRefresh()
     private val keyframeRecovery = KeyframeRecovery()
@@ -119,10 +118,7 @@ class Session(
     /** Starts the reader and the timers; call after [connect], with the first viewport. */
     fun start(viewport: Map<String, Any?>) {
         if (ended.get()) return          // refused or closed already (the hello's write can end it)
-        synchronized(sourceLock) {
-            started = true
-            panel.layout(viewport)?.let { sendJson(Kind.VIEWPORT, it) }
-        }
+        sendViewport(viewport)
         lastReceived = System.nanoTime()
         video.start()
         Thread({ readLoop() }, "sill-reader").apply { isDaemon = true }.start()
@@ -161,7 +157,6 @@ class Session(
     }
 
     private fun requestSource(source: Source, automatic: Boolean) {
-        panel.picking()
         sendJson(Kind.SELECT_SOURCE, source.toJson())
         listener.onSourceRequested(source, automatic)
     }
@@ -182,10 +177,14 @@ class Session(
     }
 
     /** Layout can fire before start; start sends the measured viewport once. */
-    fun viewport(v: Map<String, Any?>, force: Boolean = false) {
-        synchronized(sourceLock) {
-            if (started) panel.layout(v, force)?.let { sendJson(Kind.VIEWPORT, it) }
-        }
+    @Synchronized fun viewport(v: Map<String, Any?>, force: Boolean = false) {
+        if (lastViewport == null || (!force && v == lastViewport)) return
+        sendViewport(v)
+    }
+
+    @Synchronized private fun sendViewport(v: Map<String, Any?>) {
+        lastViewport = v
+        sendJson(Kind.VIEWPORT, v)
     }
 
     fun launchApp(bundleID: String) = synchronized(sourceLock) {
@@ -247,10 +246,7 @@ class Session(
                 val rtt = ((System.nanoTime() / 1e9 - sent) * 1000).toInt()
                 if (rtt in 0..60_000) synchronized(statsLock) { rtts.add(rtt); rttMs = rtt }
             }
-            Kind.HOST_SETTINGS -> Json.parseObject(m.payload)?.let {
-                synchronized(sourceLock) { panel.settings(it) }
-                listener.onHostSettings(it)
-            }
+            Kind.HOST_SETTINGS -> Json.parseObject(m.payload)?.let { listener.onHostSettings(it) }
             Kind.GOODBYE -> goodbye = Goodbye.parse(m.payload) ?: Goodbye("unknown", null, null, false)
             else -> {} // tick, cursor shape, Mac info, menus, pointer and kinds this build does not know
         }
@@ -261,7 +257,6 @@ class Session(
             val first = windowList == null
             windowList = list
             desktopFallback.observe(list, sourceClockMs())
-            if (!desktopFallback.awaitingPick) panel.observed(list)?.let { sendJson(Kind.VIEWPORT, it) }
             if (first && initialHostLaunchID != null && initialHostLaunchID == list.launchID
                 && initialSource is Source.Window && list.windows.any { it.id == initialSource.id }) {
                 select(initialSource)

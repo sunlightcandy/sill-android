@@ -656,9 +656,7 @@ class MainActivity : Activity() {
         override fun onHostSettings(state: Map<String, Any?>) {
             main.post { if (session === self()) frameRate.hostSettings(state) }
         }
-        override fun onWindowList(list: WindowList) {
-            main.post { if (session === self()) { windowList = list; refusedOnce = null } }
-        }
+        override fun onWindowList(list: WindowList) { main.post { windowList = list; refusedOnce = null } }
         override fun onParameterSets(sets: ParameterSets) {
             if (session === self()) decoder.onParameterSets(sets)
         }
