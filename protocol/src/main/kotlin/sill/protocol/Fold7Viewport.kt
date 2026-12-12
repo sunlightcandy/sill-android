@@ -3,7 +3,10 @@ package sill.protocol
 import kotlin.math.abs
 
 /** Per connection, serialized with selection and wire sends by Session.sourceLock. */
-internal class Fold7Viewport(private val log: (String) -> Unit = {}) {
+internal class Fold7Viewport(
+    private val log: (String) -> Unit = {},
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+) {
     private var sent: Map<String, Any?>? = null
     private var latest: Map<String, Any?>? = null
     private var active: Source = Source.None
@@ -12,6 +15,36 @@ internal class Fold7Viewport(private val log: (String) -> Unit = {}) {
     private var deadline = 0L
     private var pendingFailure = false
     private var lastReport: Report? = null
+    private var correction: WindowCorrection? = null
+
+    fun cancelCorrection() {
+        correction = null
+    }
+
+    private fun begin(source: Source, value: Map<String, Any?>?) {
+        correction = if (source is Source.Window && value?.double("width") != null &&
+            value.double("height") != null && value["scale"] == null)
+            WindowCorrection(source, value, clock(), log) else null
+    }
+
+    fun catalog(list: WindowList) {
+        val check = correction ?: return
+        if (list.active != check.window) {
+            if (pending == null) cancelCorrection() else begin(check.window, latest)
+            return
+        }
+        check.catalog(list.windows.firstOrNull { it.id == check.window.id }, clock())
+    }
+
+    fun tick(): Map<String, Any?>? {
+        val check = correction ?: return null
+        if (pending != null || active != check.window || held) return null
+        val next = check.tick(clock())
+        if (check.done) cancelCorrection()
+        // Only the wire size changes. Keep latest at the real panel for Fit and switches.
+        if (next != null) sent = next
+        return next
+    }
 
     // Host settings have no window ID. Ignore unrelated settings updates repeating
     // the old stream, and stage fresh reports until the requested source is active.
@@ -24,6 +57,7 @@ internal class Fold7Viewport(private val log: (String) -> Unit = {}) {
 
     fun picking(source: Source, now: Long, panel: Map<String, Any?>? = null) {
         if (panel != null) latest = panel
+        begin(source, latest)
         pending = source
         pendingFailure = false
         deadline = now + 5_000
@@ -38,11 +72,18 @@ internal class Fold7Viewport(private val log: (String) -> Unit = {}) {
         val failure = report.enabled == true && virtual == false &&
             (report.note?.endsWith("the window didn't move") == true ||
                 report.note?.endsWith("the app refused the move") == true)
+        // The host clears its last failure before publishing the new stream.
+        // That intermediate snapshot can still describe the old real window.
+        if (virtual == true && report.enabled == true && report.note == null) {
+            correction?.stream(report.stream, clock())
+        } else if (failure || report.enabled != true || correction?.hasStream == true) {
+            cancelCorrection()
+        }
         if (pending != null) {
             pendingFailure = failure
         } else if (active is Source.Window && (virtual != null || report.enabled == false)) {
             val resumed = held && virtual == true
-            protect(failure)
+            protect(failure || (held && virtual == false && report.enabled == true && report.note == null))
             if (resumed) return latest?.let { layout(it) }
         }
         return null
@@ -61,6 +102,7 @@ internal class Fold7Viewport(private val log: (String) -> Unit = {}) {
             return null
         }
         if (pending == null && source == active) return null
+        if (pending == null) cancelCorrection()
         active = source
         protect(source is Source.Window && pendingFailure)
         pending = null
@@ -70,6 +112,7 @@ internal class Fold7Viewport(private val log: (String) -> Unit = {}) {
 
     fun expire(now: Long, current: Source): Map<String, Any?>? {
         if (pending == null || now < deadline) return null
+        cancelCorrection()
         pending = null
         pendingFailure = false
         return if (current == active || current == Source.None) latest?.let { layout(it) }
@@ -85,7 +128,13 @@ internal class Fold7Viewport(private val log: (String) -> Unit = {}) {
         }
     }
 
+    fun retryPick(value: Map<String, Any?>) {
+        latest = value
+        begin(active, value)
+    }
+
     fun layout(value: Map<String, Any?>, force: Boolean = false): Map<String, Any?>? {
+        if (!force && latest == value && correction?.inTransition == true) return null
         latest = value
         if (sent == null) return null
         if (pending != null || (held && !force)) {
@@ -93,6 +142,16 @@ internal class Fold7Viewport(private val log: (String) -> Unit = {}) {
             return null
         }
         if (!force && sent == value) return null
+        val sameSize = sent?.double("width") == value.double("width") &&
+            sent?.double("height") == value.double("height")
+        if (force || !sameSize) {
+            begin(active, value)
+            // A manual Fit at the same size may not produce a new host settings message.
+            val report = lastReport
+            if (sameSize && report?.enabled == true && report.note == null && report.stream?.get("onVirtualDisplay") == true) {
+                correction?.stream(report.stream, clock())
+            }
+        }
         sent = value
         return value
     }

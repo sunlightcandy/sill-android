@@ -194,7 +194,7 @@ class Session(
         if (ended.get()) return@synchronized
         val current = windowList?.active
         if (force && current is Source.Window && panel.needsRepick(v)) {
-            panel.layout(v)
+            panel.retryPick(v)
             sendPick(current, automatic = false)
         } else {
             panel.layout(v, force)?.let(::sendViewport)
@@ -208,6 +208,7 @@ class Session(
 
     fun launchApp(bundleID: String) = synchronized(sourceLock) {
         if (ended.get()) return@synchronized
+        panel.cancelCorrection()
         desktopFallback.launch(sourceClockMs())
         sendJson(Kind.LAUNCH_APP, Payloads.launchApp(bundleID))
     }
@@ -280,6 +281,7 @@ class Session(
             windowList = list
             desktopFallback.observe(list, sourceClockMs())
             panel.observed(list.active)?.let(::sendViewport)
+            panel.catalog(list)
             if (first && initialHostLaunchID != null && initialHostLaunchID == list.launchID
                 && initialSource is Source.Window && list.windows.any { it.id == initialSource.id }) {
                 select(initialSource)
@@ -294,7 +296,9 @@ class Session(
 
     private fun considerDesktop() = synchronized(sourceLock) {
         val list = windowList ?: return@synchronized
+        if (ended.get()) return@synchronized
         panel.expire(sourceClockMs(), list.active)?.let(::sendViewport)
+        panel.tick()?.let(::sendViewport)
         if (!ended.get() && autoDesktop && desktopFallback.desktopDue(list, sourceClockMs(), worstRtt)) {
             requestSource(Source.Desktop, automatic = true)
         }

@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.16
+
+For small aspect ratio errors on the virtual display, try one slightly smaller size and then restore the exact panel request. Leave large differences alone. A failed move still requires manual Fit.
+
 ### 0.1.15
 
 Pause automatic window placement after the Mac reports a failed move. Rotation fits the picture locally until you switch windows or retry with Fit. Windows that stay on the virtual display still follow rotation even when their size is constrained.
