@@ -653,6 +653,9 @@ class MainActivity : Activity() {
 
     /** A session's events; its end counts only while it is still the current session. */
     private fun listenerFor(audio: AudioPlayback, self: () -> Session) = object : SessionListener {
+        override fun onViewportEvent(message: String) {
+            if (session === self()) diagnostics.record { event(message) }
+        }
         override fun onHostSettings(state: Map<String, Any?>) {
             main.post { if (session === self()) frameRate.hostSettings(state) }
         }
@@ -949,11 +952,9 @@ class MainActivity : Activity() {
             val label = if (w.title.isBlank()) w.appName else "${w.appName} — ${w.title}"
             items.add(Triple(label, w.bundleID) {
                 val view = streamView
-                if (view != null && view.width > 0 && view.height > 0) {
-                    cancelViewportUpdate()
-                    s.viewport(viewport())
-                }
-                s.select(Source.Window(w.id))
+                cancelViewportUpdate()
+                val panel = if (view != null && view.width > 0 && view.height > 0) viewport() else null
+                s.select(Source.Window(w.id), panel)
             })
         }
         items.add(Triple("Open an app…", null) { pickApp() })

@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.15
+
+Pause automatic window placement after the Mac reports a failed move. Rotation fits the picture locally until you switch windows or retry with Fit. Windows that stay on the virtual display still follow rotation even when their size is constrained.
+
 ### 0.1.14
 
 Restore the 0.1.11 window selection, rotation and Fit behavior. Keep the Remote reconnect frame rate fix from 0.1.12.
