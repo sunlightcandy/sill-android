@@ -50,7 +50,7 @@ class Fold7ViewportTest {
         assertEquals(landscape, panel.layout(landscape))
         assertEquals(portrait, panel.layout(portrait))
         assertNull(panel.layout(portrait))
-        assertEquals(Payloads.viewport(746.0, 828.0, 120), panel.layout(portrait, force = true))
+        assertEquals(portrait + ("fitWindowID" to chat.id), panel.layout(portrait, force = true))
     }
 
     @Test fun fitUsesExactlyOneRetryAndOnlySuccessResumesAutomaticUpdates() {
@@ -60,7 +60,7 @@ class Fold7ViewportTest {
         assertTrue(panel.needsRepick(portrait))
         assertTrue(panel.needsRepick(Payloads.viewport(752.0, 832.0, 120)))
         assertFalse(panel.needsRepick(landscape))
-        assertEquals(landscape, panel.layout(landscape, force = true))
+        assertEquals(landscape + ("fitWindowID" to music.id), panel.layout(landscape, force = true))
         panel.settings(failure)
         assertNull(panel.layout(portrait))
         // Another rotation while the retry was in flight is flushed exactly once.
@@ -102,5 +102,41 @@ class Fold7ViewportTest {
         assertNull(panel.layout(landscape))
         panel.settings(failure + ("settings" to mapOf("virtualDisplay" to false)))
         assertEquals(landscape, panel.layout(landscape))
+    }
+
+    @Test fun noIntermediateSizesForAnyWindowOrRotation() {
+        val panel = session()
+        panel.observed(music)
+        for ((w, h) in listOf(1000 to 832, 1128 to 706, 801 to 782, 751 to 832)) {
+            val report = staged + ("stream" to mapOf("onVirtualDisplay" to true, "width" to 2*w, "height" to 2*h))
+            assertNull(panel.settings(report))
+            assertNull(panel.observed(music))
+            assertNull(panel.layout(portrait))
+            assertEquals(landscape, panel.layout(landscape))
+            assertEquals(portrait, panel.layout(portrait))
+        }
+    }
+
+    @Test fun manualFitIsOneShotAndCannotFollowAWindowSwitch() {
+        val panel = session()
+        panel.observed(music)
+        val manual = portrait + ("fitWindowID" to music.id)
+        assertEquals(manual, panel.layout(portrait, force = true))
+        assertNull(panel.layout(portrait))
+        panel.picking(finder, 100)
+        assertNull(panel.layout(landscape, force = true))
+        assertEquals(landscape, panel.observed(finder))
+        assertEquals(landscape + ("fitWindowID" to finder.id), panel.layout(landscape, force = true))
+        assertEquals(portrait, panel.layout(portrait))
+    }
+
+    @Test fun clearedFailureNoteWaitsForConfirmedVirtualStream() {
+        val panel = session()
+        panel.observed(music)
+        panel.settings(failure)
+        panel.settings(failure + ("virtualDisplayNote" to null))
+        assertNull(panel.layout(landscape))
+        assertEquals(landscape, panel.settings(staged))
+        assertNull(panel.settings(staged))
     }
 }

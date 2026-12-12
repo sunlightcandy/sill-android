@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.18
+
+Send only the real panel size. Remove automatic temporary resizes. On Mac build 5, Fit requests one fresh adjustment for the active window even at the same panel size.
+
 ### 0.1.17
 
 Try one correction for any confirmed virtual window size mismatch, including large errors and matching aspect ratios. Fit can trigger the adjustment directly without another rotation. Failed moves still require a manual retry.
