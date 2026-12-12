@@ -34,41 +34,57 @@ class Fold7ViewportTest {
         "settings" to mapOf("virtualDisplay" to true),
         "stream" to mapOf("onVirtualDisplay" to virtual, "width" to w, "height" to h)))))
 
-    @Test fun realFallbackDoesNotRetryEvenOnFit() {
-        val panel = Fold7Viewport()
-        assertEquals(portrait, panel.layout(portrait))
-        panel.picking()
-        panel.settings(state(false, 2000, 1206))
-        assertNull(panel.observed(list(first)))
-        assertNull(panel.layout(landscape))
-        assertNull(panel.layout(landscape, force = true))
-        assertNull(panel.observed(list(Source.None)))
-        panel.picking()
-        assertEquals(landscape, panel.observed(list(other)))
-        assertEquals(portrait, panel.layout(portrait))
-    }
+    private val failure = state(false, 2000, 1206) +
+        ("virtualDisplayNote" to "The last window streamed where it is: the window didn’t move")
 
-    @Test fun constrainedFrameConfirmedInEitherScale() {
-        for (scale in 1..2) {
+    @Test fun differentFrameOrRealCaptureAloneNeverBlocksRotationOrFit() {
+        for (virtual in listOf(true, false)) {
             val panel = Fold7Viewport()
             panel.layout(portrait)
             panel.picking()
-            panel.observed(list(first, 1050, 832))
-            panel.settings(state(true, 1050 * scale, 832 * scale))
-            assertNull(panel.layout(landscape))
-            assertEquals(landscape, panel.observed(list(Source.Desktop)))
+            panel.observed(list(first))
+            panel.settings(state(virtual, 2000, 1206))
+            assertEquals(landscape, panel.layout(landscape))
+            assertEquals(portrait, panel.layout(portrait))
+            assertEquals(portrait, panel.layout(portrait, force = true))
         }
     }
 
-    @Test fun staleCatalogOrTerminalRoundingDoesNotLockRotation() {
+    @Test fun onlyPreviouslyFailedTargetsAreSkippedAndFitOverrides() {
         val panel = Fold7Viewport()
         panel.layout(portrait)
         panel.picking()
+        panel.settings(failure)
         panel.observed(list(first))
-        panel.settings(state(true, 1504, 1640))
-        panel.observed(list(first, 752, 820))
         assertEquals(landscape, panel.layout(landscape))
-        assertNull(panel.observed(list(first, 752, 820)))
+        panel.settings(failure)
+        assertNull(panel.layout(portrait))
+        assertNull(panel.observed(list(first)))
+        assertEquals(portrait, panel.layout(portrait, force = true))
+        assertEquals(landscape, panel.layout(landscape))
+    }
+
+    @Test fun switchingAfterFailureAppliesLatestLayoutToNextWindow() {
+        val panel = Fold7Viewport()
+        panel.layout(portrait)
+        panel.observed(list(first))
+        panel.settings(failure)
+        assertEquals(landscape, panel.layout(landscape))
+        panel.settings(failure)
+        assertNull(panel.layout(portrait))
+        panel.picking()
+        assertNull(panel.observed(list(Source.None)))
+        assertEquals(portrait, panel.observed(list(other)))
+        assertEquals(landscape, panel.layout(landscape))
+    }
+
+    @Test fun successfulPlacementClearsPriorFailures() {
+        val panel = Fold7Viewport()
+        panel.layout(portrait)
+        panel.observed(list(first))
+        panel.settings(failure)
+        assertEquals(landscape, panel.layout(landscape))
+        panel.settings(state(true, 1664, 1500))
         assertEquals(portrait, panel.layout(portrait))
     }
 }

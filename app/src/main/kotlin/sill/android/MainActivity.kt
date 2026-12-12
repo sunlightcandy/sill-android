@@ -922,8 +922,7 @@ class MainActivity : Activity() {
         cancelViewportUpdate()
         diagnostics.record { event("manual_fit_requested") }
         s.viewport(viewport(), force = true)
-        val message = if (s.keepingWindowSize) R.string.fit_mac_panel_held else R.string.fit_mac_panel_requested
-        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(this, R.string.fit_mac_panel_requested, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun showConnect() {

@@ -27,74 +27,61 @@ class Fold7Rate {
     }
 }
 
-/** Never send the observed frame back as a new viewport: a geometry change can
- * cause the host to retry a failed placement. Keep displaying the Mac's actual
- * stream and remember the latest phone layout for the next source instead.
- * All calls are serialized by Session.sourceLock. */
+/** Only a real capture with an explicit placement failure counts. A window
+ * taking a different size (including terminal grid rounding) is not an error.
+ * Serialized by Session.sourceLock. */
 internal class Fold7Viewport {
-    private var panel: Map<String, Any?>? = null
     private var sent: Map<String, Any?>? = null
+    private var latest: Map<String, Any?>? = null
     private var active: Source = Source.None
-    private var window: WindowInfo? = null
-    private var stream: Map<String, Any?>? = null
     private var switching = false
-    var held = false
-        private set
+    private val failed = mutableSetOf<Pair<Double, Double>>()
+    private var fallback = false
+
+    private fun size(v: Map<String, Any?>) = v.double("width") to v.double("height")
 
     fun layout(value: Map<String, Any?>, force: Boolean = false): Map<String, Any?>? {
-        panel = value
-        if (held || switching || (!force && sent == value)) return null
-        if (value != sent) stream = null // old capture cannot validate a new request
+        latest = value
+        if (!force && (sent == value || switching || (fallback && size(value) in failed))) return null
+        if (force) failed.clear()
         sent = value
         return value
     }
 
     fun picking() {
         switching = true
-        stream = null
+        failed.clear()
+        fallback = false
     }
 
     fun observed(list: WindowList): Map<String, Any?>? {
         if (list.active == Source.None) return null
-        if (active != list.active) {
-            if (!switching) stream = null
-            held = false
+        if (!switching && active != list.active) {
+            failed.clear()
+            fallback = false
         }
         active = list.active
         switching = false
-        window = list.windows.firstOrNull { it.id == (active as? Source.Window)?.id }
-        checkCapture()
-        return panel?.let { layout(it) }
+        return latest?.let { layout(it) }
     }
 
     fun settings(state: Map<String, Any?>) {
-        stream = state.obj("stream")?.takeIf { state.obj("settings")?.get("virtualDisplay") == true }
-        if (!switching) checkCapture()
-    }
-
-    private fun checkCapture() {
-        if (active !is Source.Window || held) return
-        val capture = stream ?: return
-        when (capture["onVirtualDisplay"]) {
-            false -> held = true // already back on the physical display
-            true -> {
-                val w = window ?: return
-                val target = sent ?: return
-                val width = target.double("width") ?: return
-                val height = target.double("height") ?: return
-                val px = capture.double("width") ?: return
-                val py = capture.double("height") ?: return
-                if (w.width <= 0 || w.height <= 0) return
-                // A pre-switch catalog can still show the original frame. Require
-                // corroboration from the running Standard or Retina capture, and
-                // tolerate small snaps to a terminal's character grid.
-                val confirmed = (1..2).any { scale ->
-                    kotlin.math.abs(px - w.width * scale) <= 2 &&
-                        kotlin.math.abs(py - w.height * scale) <= 2
-                }
-                held = confirmed && (kotlin.math.abs(width - w.width) > maxOf(16.0, width * 0.03) ||
-                    kotlin.math.abs(height - w.height) > maxOf(16.0, height * 0.03))
-            }
+        if (!switching && active !is Source.Window) return
+        val stream = state.obj("stream") ?: return
+        if (stream["onVirtualDisplay"] == true) {
+            fallback = false
+            failed.clear()
+            return
         }
+        if (stream["onVirtualDisplay"] != false || state.obj("settings")?.get("virtualDisplay") != true) return
+        // Sill 0.7.0 exposes the failure reason only in its status text. Unknown
+        // hosts/messages fail open so rotation and manual Fit remain available.
+        val note = state.str("virtualDisplayNote")?.replace('’', '\'') ?: return
+        if (!note.endsWith("the window didn't move") && !note.endsWith("the app refused the move")) return
+        val target = sent ?: return
+        val width = target.double("width") ?: return
+        val height = target.double("height") ?: return
+        fallback = true
+        failed.add(width to height)
     }
 }

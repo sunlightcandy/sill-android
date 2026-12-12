@@ -181,8 +181,6 @@ class Session(
         return true
     }
 
-    val keepingWindowSize get() = synchronized(sourceLock) { panel.held }
-
     /** Layout can fire before start; start sends the measured viewport once. */
     fun viewport(v: Map<String, Any?>, force: Boolean = false) {
         synchronized(sourceLock) {

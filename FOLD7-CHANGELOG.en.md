@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.13
+
+Restore rotation and manual Fit even when the actual window size differs. Suppress automatic repeats of a failed size only after the host reports a failed move and real capture. Keep Remote frame rate recovery.
+
 ### 0.1.12
 
 Remote reconnects keep the panel frame rate requested before recovery when the Mac reports an away connection. LAN recovery stays unchanged. When virtual placement falls back to real capture, or the stream confirms a constrained window size, keep displaying the actual frame without retrying on rotation or Fit. Resume panel sizing on source change.

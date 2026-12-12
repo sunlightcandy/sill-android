@@ -2,7 +2,6 @@
     <string name="app_name">Sill Fold7</string>
     <string name="fit_mac_panel">Fit</string>
     <string name="fit_mac_panel_description">Request a Mac window resize to fit this screen</string>
-    <string name="fit_mac_panel_held">Keeping the Mac window’s actual size</string>
     <string name="fit_mac_panel_requested">Fit requested</string>
     <string name="fit_mac_panel_select_window">Choose a window to fit.</string>
     <string name="mute_stream_audio">Mute</string>
