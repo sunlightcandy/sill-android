@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.12
+
+Remote reconnects keep the panel frame rate requested before recovery when the Mac reports an away connection. LAN recovery stays unchanged. When virtual placement falls back to real capture, or the stream confirms a constrained window size, keep displaying the actual frame without retrying on rotation or Fit. Resume panel sizing on source change.
+
 ### 0.1.11
 
 Restores the original frame-rate request based on the phone's current screen mode to compare virtual display behavior. Keeps the video queue, decoder and window sizing from 0.1.10.

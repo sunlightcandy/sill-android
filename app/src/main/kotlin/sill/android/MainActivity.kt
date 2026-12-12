@@ -31,6 +31,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.window.OnBackInvokedDispatcher
 import sill.protocol.AppInfo
+import sill.protocol.Fold7Rate
 import sill.protocol.Goodbye
 import sill.protocol.PairLink
 import sill.protocol.PairResult
@@ -89,6 +90,7 @@ class MainActivity : Activity() {
     private data class Connection(val target: Target, val name: String, val mac: PairedMac?)
 
     private var reconnectAttempt = 0
+    private var frameRate = Fold7Rate()
     private var latencyRecoveries = 0
     private var recoverySource: Source? = null
     private var recoveryHostLaunchID: String? = null
@@ -581,6 +583,7 @@ class MainActivity : Activity() {
 
     private fun startSession(c: Connection) {
         if (reconnectAttempt == 0) {
+            frameRate = Fold7Rate()
             latencyRecoveries = 0
             recoverySource = null
             recoveryHostLaunchID = null
@@ -641,16 +644,7 @@ class MainActivity : Activity() {
     private fun viewport(): Map<String, Any?> {
         val (w, h) = streamView?.panelSizeDp() ?: (800.0 to 450.0)
         val rate = display?.refreshRate ?: 60f
-        val nativeFps = when {
-            rate >= 110 -> 120
-            rate >= 85 -> 90
-            else -> 60
-        }
-        val fps = when (latencyRecoveries) {
-            0 -> nativeFps
-            1 -> minOf(nativeFps, 60)
-            else -> minOf(nativeFps, 30)
-        }
+        val fps = frameRate.request(rate, latencyRecoveries)
         diagnostics.record { event("viewport width_dp=$w height_dp=$h requested_fps=$fps") }
         // The stage fits the actual panel. Leaving scale unset keeps fallback capture
         // from resizing the real window and triggering another placement attempt.
@@ -659,7 +653,12 @@ class MainActivity : Activity() {
 
     /** A session's events; its end counts only while it is still the current session. */
     private fun listenerFor(audio: AudioPlayback, self: () -> Session) = object : SessionListener {
-        override fun onWindowList(list: WindowList) { main.post { windowList = list; refusedOnce = null } }
+        override fun onHostSettings(state: Map<String, Any?>) {
+            main.post { if (session === self()) frameRate.hostSettings(state) }
+        }
+        override fun onWindowList(list: WindowList) {
+            main.post { if (session === self()) { windowList = list; refusedOnce = null } }
+        }
         override fun onParameterSets(sets: ParameterSets) {
             if (session === self()) decoder.onParameterSets(sets)
         }
@@ -923,7 +922,8 @@ class MainActivity : Activity() {
         cancelViewportUpdate()
         diagnostics.record { event("manual_fit_requested") }
         s.viewport(viewport(), force = true)
-        android.widget.Toast.makeText(this, R.string.fit_mac_panel_requested, android.widget.Toast.LENGTH_SHORT).show()
+        val message = if (s.keepingWindowSize) R.string.fit_mac_panel_held else R.string.fit_mac_panel_requested
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun showConnect() {
