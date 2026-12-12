@@ -4,6 +4,10 @@ English · [简体中文](FOLD7-CHANGELOG.zh-CN.md)
 
 ## Android test builds
 
+### 0.1.17
+
+Try one correction for any confirmed virtual window size mismatch, including large errors and matching aspect ratios. Fit can trigger the adjustment directly without another rotation. Failed moves still require a manual retry.
+
 ### 0.1.16
 
 For small aspect ratio errors on the virtual display, try one slightly smaller size and then restore the exact panel request. Leave large differences alone. A failed move still requires manual Fit.

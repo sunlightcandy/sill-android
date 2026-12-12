@@ -16,9 +16,12 @@ internal class Fold7Viewport(
     private var pendingFailure = false
     private var lastReport: Report? = null
     private var correction: WindowCorrection? = null
+    // HOST_SETTINGS carries no ID. A pick invalidates the previous stream's Fit permission.
+    private var virtualWindow: Source.Window? = null
 
     fun cancelCorrection() {
         correction = null
+        virtualWindow = null
     }
 
     private fun begin(source: Source, value: Map<String, Any?>?) {
@@ -30,6 +33,7 @@ internal class Fold7Viewport(
     fun catalog(list: WindowList) {
         val check = correction ?: return
         if (list.active != check.window) {
+            virtualWindow = null
             if (pending == null) cancelCorrection() else begin(check.window, latest)
             return
         }
@@ -40,7 +44,7 @@ internal class Fold7Viewport(
         val check = correction ?: return null
         if (pending != null || active != check.window || held) return null
         val next = check.tick(clock())
-        if (check.done) cancelCorrection()
+        if (check.done) correction = null
         // Only the wire size changes. Keep latest at the real panel for Fit and switches.
         if (next != null) sent = next
         return next
@@ -57,6 +61,7 @@ internal class Fold7Viewport(
 
     fun picking(source: Source, now: Long, panel: Map<String, Any?>? = null) {
         if (panel != null) latest = panel
+        virtualWindow = null
         begin(source, latest)
         pending = source
         pendingFailure = false
@@ -75,9 +80,11 @@ internal class Fold7Viewport(
         // The host clears its last failure before publishing the new stream.
         // That intermediate snapshot can still describe the old real window.
         if (virtual == true && report.enabled == true && report.note == null) {
+            virtualWindow = (pending ?: active) as? Source.Window
             correction?.stream(report.stream, clock())
-        } else if (failure || report.enabled != true || correction?.hasStream == true) {
-            cancelCorrection()
+        } else {
+            virtualWindow = null
+            if (failure || report.enabled != true || correction?.hasStream == true) cancelCorrection()
         }
         if (pending != null) {
             pendingFailure = failure
@@ -102,7 +109,7 @@ internal class Fold7Viewport(
             return null
         }
         if (pending == null && source == active) return null
-        if (pending == null) cancelCorrection()
+        if (pending == null) cancelCorrection() else correction?.selected(clock())
         active = source
         protect(source is Source.Window && pendingFailure)
         pending = null
@@ -146,10 +153,16 @@ internal class Fold7Viewport(
             sent?.double("height") == value.double("height")
         if (force || !sameSize) {
             begin(active, value)
-            // A manual Fit at the same size may not produce a new host settings message.
+            // An unchanged viewport is a no-op on a staged Mac window. Start
+            // the one-shot detour directly, without waiting for another list.
             val report = lastReport
-            if (sameSize && report?.enabled == true && report.note == null && report.stream?.get("onVirtualDisplay") == true) {
-                correction?.stream(report.stream, clock())
+            if (force && sameSize && virtualWindow == active && report?.stream != null) {
+                val now = clock()
+                correction?.stream(report.stream, now)
+                correction?.offset(now)?.let {
+                    sent = it
+                    return it
+                }
             }
         }
         sent = value

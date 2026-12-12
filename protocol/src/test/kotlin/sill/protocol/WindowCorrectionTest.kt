@@ -39,7 +39,7 @@ class WindowCorrectionTest {
     }
 
     @Test fun loggedFinderSizesCorrectOnceEvenIfTheMacStillMisses() {
-        for ((w, h) in listOf(763 to 821, 760 to 823, 759 to 824)) {
+        for ((w, h) in listOf(763 to 821, 760 to 823, 759 to 824, 1128 to 706, 801 to 782, 751 to 832, 1500 to 1664)) {
             select(w, h)
             assertNull(tick(599))
             assertEquals(offset, tick(1))
@@ -52,18 +52,47 @@ class WindowCorrectionTest {
             assertNull(tick(600))
             assertNull(tick(5000))
         }
-        assertEquals(3, events.count { it.contains("phase=RESULT") })
+        assertEquals(7, events.count { it.contains("phase=RESULT") })
     }
 
-    @Test fun matchingOrConstrainedWindowsAreLeftAlone() {
-        for ((w, h) in listOf(750 to 832, 751 to 832, 752 to 831, 1000 to 832, 780 to 865, 1091 to 832)) {
-            select(w, h, music)
+    @Test fun exactWindowNeedsNoAutomaticCorrection() {
+        select(750, 832)
+        assertNull(tick(600))
+        assertNull(tick(5000))
+    }
+
+    @Test fun minimumWidthCannotStartAnAutomaticLoop() {
+        select(1000, 832, music)
+        assertEquals(offset, tick(600))
+        panel.settings(stream(2000, 1656))
+        assertEquals(portrait, tick(600))
+        panel.settings(stream(2000, 1664))
+        panel.catalog(list(1000, 832, music))
+        repeat(10) {
             assertNull(tick(700))
+            assertNull(panel.layout(portrait))
+            panel.catalog(list(1000, 832, music))
         }
+        assertEquals(1, events.count { it.startsWith("fit_offset") })
+    }
+
+    @Test fun slowInitialPickGetsFullObservationTimeAfterConfirmation() {
+        panel.start(portrait)
+        panel.picking(finder, now)
+        now += 3800
+        panel.settings(stream(2256, 1412))
+        panel.observed(finder)
+        panel.catalog(list(1128, 706))
+        assertEquals(offset, tick(600))
+    }
+
+    @Test fun rotationHasNoPercentageCutoff() {
+        select(750, 832)
         assertEquals(landscape, panel.layout(landscape))
-        panel.settings(stream(2000, 1500))
-        panel.catalog(list(1000, 750, music))
-        assertNull(tick(700))
+        panel.settings(stream(1884, 1468))
+        panel.catalog(list(942, 734))
+        assertEquals(Payloads.viewport(828.0, 746.0, 120), tick(600))
+        assertEquals(landscape, tick(4000))
     }
 
     @Test fun lateCatalogAndStandardResolutionAreSupported() {
@@ -143,13 +172,30 @@ class WindowCorrectionTest {
         assertEquals(offset, tick(600))
     }
 
-    @Test fun samePanelFitCanUseTheLastConfirmedStreamWithAFreshCatalog() {
-        select()
+    @Test fun manualFitRequiresNoNewCatalogOrRotation() {
+        select(1128, 706)
         assertNull(tick(5000))
+        assertEquals(offset, panel.layout(portrait, force = true))
+        assertNull(tick(599))
+        panel.settings(stream(1492, 1656))
+        assertEquals(portrait, tick(600))
+        assertNull(tick(5000))
+    }
+
+    @Test fun manualFitRestoresEvenWhenMacPublishesNoChange() {
+        select(750, 832)
+        assertNull(tick(600))
+        assertEquals(offset, panel.layout(portrait, force = true))
+        assertEquals(portrait, tick(4000))
+        assertNull(tick(5000))
+    }
+
+    @Test fun manualFitDoesNotReusePreviousWindowsVirtualStatus() {
+        select()
+        panel.picking(music, now)
+        panel.observed(music)
         assertEquals(portrait, panel.layout(portrait, force = true))
-        assertNull(tick(700))
-        panel.catalog(list(760, 823))
-        assertEquals(offset, tick(600))
+        assertNull(tick(4000))
     }
 
     @Test fun manualFitStartsFreshCheckWithoutChangingTheRequestedRate() {

@@ -50,7 +50,7 @@ class Fold7ViewportTest {
         assertEquals(landscape, panel.layout(landscape))
         assertEquals(portrait, panel.layout(portrait))
         assertNull(panel.layout(portrait))
-        assertEquals(portrait, panel.layout(portrait, force = true))
+        assertEquals(Payloads.viewport(746.0, 828.0, 120), panel.layout(portrait, force = true))
     }
 
     @Test fun fitUsesExactlyOneRetryAndOnlySuccessResumesAutomaticUpdates() {

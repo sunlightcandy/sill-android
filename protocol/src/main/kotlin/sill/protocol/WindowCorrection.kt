@@ -25,6 +25,14 @@ internal class WindowCorrection(
     val inTransition get() = phase == Phase.OFFSET
     val done get() = phase == Phase.DONE
 
+    // A first pick may spend most of the timeout creating the display.
+    fun selected(now: Long) {
+        if (phase == Phase.CHECK) {
+            deadline = now + TIMEOUT
+            stableSince = now
+        }
+    }
+
     fun stream(report: Map<String, Any?>, now: Long) {
         val w = (report["width"] as? Number)?.toInt() ?: 0
         val h = (report["height"] as? Number)?.toInt() ?: 0
@@ -49,7 +57,7 @@ internal class WindowCorrection(
         val stable = now - stableSince >= SETTLE
         val actual = frame
         val encoded = pixels
-        if (inTransition && actual != null && encoded != null &&
+        if (inTransition && encoded != null &&
             ((offsetFeedback && stable) || now >= deadline)) {
             phase = Phase.RESULT
             stableSince = now
@@ -71,15 +79,19 @@ internal class WindowCorrection(
         // WindowList is in points and can lag the capture by a catalog poll.
         // Compare shapes, never assume the encoder is running at 1x or 2x.
         if (abs(encoded.first.toDouble() / encoded.second / ratio - 1) > 0.005) return null
-        val dx = abs(w - width)
-        val dy = abs(h - height)
-        val error = abs(ratio * height / width - 1)
-        log("fit_measure id=${window.id} phase=$phase target=${width}x$height actual=${w}x$h ratio_error=$error")
-        if (phase == Phase.RESULT || width <= 4 || height <= 4 || (dx <= 2 && dy <= 2) ||
-            dx > width * 0.05 || dy > height * 0.05 || error <= 0.005) {
+        val exact = w == width && h == height
+        log("fit_measure id=${window.id} phase=$phase target=${width}x$height actual=${w}x$h exact=$exact")
+        if (phase == Phase.RESULT || exact) {
             phase = Phase.DONE
             return null
         }
+        return offset(now)
+    }
+
+    /** Fit can force a resize even if the host has no changed catalog to send.
+     * A constrained app gets the same single attempt as any other window. */
+    fun offset(now: Long): Map<String, Any?>? {
+        if (phase != Phase.CHECK || pixels == null || width <= 4 || height <= 4) return null
         phase = Phase.OFFSET
         stableSince = now
         deadline = now + TIMEOUT
